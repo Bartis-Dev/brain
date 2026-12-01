@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "brain",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "brain.example.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["17 2 * * *", "*/10 * * * *"] },
+  "vars": {
+    "PUBLIC_URL": "https://brain.example.com",
+    "BRAIN_NAME": "Example brain",
+    "OWNER_NAME": "Your name",
+    "OIDC_ISSUER": "https://YOUR-TEAM.cloudflareaccess.com/cdn-cgi/access/sso/oidc/CLIENT_ID",
+    "OIDC_CLIENT_ID": "CLIENT_ID",
+    "OIDC_TRUST_EMAIL": "0"
+  },
+  "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 60, "period": 60 } },
+    { "name": "SIGNIN_LIMIT", "namespace_id": "7302", "simple": { "limit": 10, "period": 60 } }],
+  "d1_databases": [{ "binding": "DB", "database_name": "brain", "database_id": "YOUR_D1_ID", "migrations_dir": "migrations" }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "YOUR_KV_ID" }],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "brain-files" },
+    { "binding": "BACKUP", "bucket_name": "brain-backup" }
+  ]
+  // Only if you deployed the optional secrets Worker:
+  // "services": [{ "binding": "SECRETS", "service": "brain-secrets", "entrypoint": "Secrets" }]
+}

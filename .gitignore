@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+wrangler.jsonc
+wrangler.test-*.jsonc
+worker-configuration.d.ts
+*.exe
+/dist/
+__pycache__/

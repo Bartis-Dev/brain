@@ -18,7 +18,7 @@ project, dark dashboard, dark project). Take tokens, spacing and structure from 
 | Sign-in callback | `/dashboard/callback` | Owner adds this redirect URL to the Cloudflare Access app before deploy (deploy step) |
 | Stack | Vite + React 19 + TypeScript + `@ui-sdk/react`/`@ui-sdk/core` (exact pin, latest beta at build time) + Tailwind v4 + `lucide-react` + react-router | Global rule says Next.js for web; a static Vite SPA served by the existing Worker is simpler here (no Node server, dynamic routes without generateStaticParams, one deploy) |
 | Hosting | Workers Static Assets in the same Worker, `run_worker_first: true` | The Worker checks the session before anything of the app is served |
-| Fonts | Geist + Geist Mono self-hosted via `@fontsource-variable/*` (exact pins) | CSP `font-src 'self'`, no Google requests |
+| Fonts | Hanken Grotesk + JetBrains Mono self-hosted via `@fontsource-variable/*` (exact pins) | CSP `font-src 'self'`, no Google requests |
 | Data | JSON API under `/dashboard/api/*`, same session cookie (`__Host-brain`) | |
 | Write scope | Old actions + todo add/check/drop/reopen/edit text. Roadmap, work state, notes stay read-only in the UI | Owner chose this scope; Claude maintains roadmap and work state |
 | Theme | Follows the system; toggle in the sidebar footer (light / dark), stored in `localStorage` (`brain-theme`) | No inline script needed: CSS uses `prefers-color-scheme` unless `data-theme` is set |
@@ -28,22 +28,28 @@ project, dark dashboard, dark project). Take tokens, spacing and structure from 
 
 One layout for both modes: sidebar 248 px (logo, Ctrl+K search field, nav: Dashboard, Projects, Todos, Roadmaps, Notes,
 Files; "Admin" section: People, Secrets, Keys, Log, Trash; footer: name, role, theme toggle), top bar 56 px (breadcrumb,
-status tags, actions), content padding 32/40 px. Font Geist 14 px body, Geist Mono for meta, counts, labels (uppercase
+status tags, actions), content padding 32/40 px. Font Hanken Grotesk 14 px body, JetBrains Mono for meta, counts, labels (uppercase
 11.5 px, letter-spacing .08em), timestamps and tags. Radius 12 px cards, 8 px controls, 6 px tags.
 
-| Token | Light | Dark (Carbon) |
+| Token | Light | Dark |
 |---|---|---|
-| `--bg` | `#fafafa` | `#080909` (+ violet radial glow top right) |
-| `--panel` | `#ffffff` | `#0e0f11` |
-| `--sunk` | `#f4f4f5` | `#16181b` |
-| `--ink` / `--ink2` / `--muted` | `#0a0a0a` / `#3f3f46` / `#71717a` | `#e4e8ef` / `#b8c0cc` / `#7f8a9c` |
-| `--line` / `--line2` | `#e9e9eb` / `#f2f2f3` | `#1d2025` / `#16181b` |
-| `--acc` (violet, the one accent) | `#6d4fd0` | `#a07ee8` |
-| `--acc-soft` / `--acc-line` / `--acc-ink` | `#f2eefd` / `#dcd2fa` / `#4b2fa6` | `rgba(112,72,200,.14)` / `rgba(160,126,232,.3)` / `#d9cbff` |
-| `--ok` / `--ok-soft` | `#15803d` / `#ecfdf3` | `#5eada5` / `rgba(61,122,114,.16)` |
-| `--warn` / `--warn-soft` | `#b45309` / `#fff7ea` | `#d4953e` / `rgba(184,123,50,.15)` |
+| `--bg` | `#faf9f5` | `#0c0b09` (+ ochre radial glow top right, `rgba(197,143,42,.10)`) |
+| `--panel` | `#ffffff` | `#13120f` |
+| `--sunk` | `#f3f1ea` | `#1a1915` |
+| `--ink` / `--ink2` / `--muted` | `#16140f` / `#46413a` / `#78726a` | `#ecebe5` / `#c8c4b9` / `#8f897d` |
+| `--line` / `--line2` | `#e8e4da` / `#f2efe8` | `#27251f` / `#1a1915` |
+| `--acc` (ochre, the one accent) | `#9a6410` | `#d6a347` |
+| `--acc-soft` / `--acc-line` / `--acc-ink` | `#fbf3e2` / `#efd9a8` / `#7a4f08` | `rgba(197,143,42,.15)` / `rgba(214,163,71,.32)` / `#f3dfb4` |
+| `--ok` / `--ok-soft` | `#2f7a58` / `#e7f2ec` | `#62b08a` / `rgba(79,154,118,.14)` |
+| `--warn` / `--warn-soft` | `#b4472f` / `#fbece7` | `#e07a5f` / `rgba(224,122,95,.14)` |
 | `--bad` | `#b3261e` | `#ec6e6e` |
-| `--inv` / `--inv-ink` (primary button) | `#0a0a0a` / `#fff` | `#e4e8ef` / `#08090a` |
+| `--inv` / `--inv-ink` (primary button, text on filled accent) | `#16140f` / `#fff` | `#ecebe5` / `#0f0d08` |
+
+2026-12-04: the owner replaced the violet palette (it looked like another product) with this ochre family, a sibling of
+the Tessera identity provider, took Tessera's fonts, and chose the mosaic mark (`web/src/assets/brain-mark.svg`, generated
+by `web/scripts/gen-logo.mjs` together with `worker/src/logo.ts` for the server-rendered pages). Light `--acc` is
+`#9a6410`, slightly darker than the Tessera ochre `#a66d10`, so text in it reaches WCAG AA (4.7:1 on `--bg`). Filled
+accent controls use `--inv-ink` as foreground, because white on the dark-mode accent is only 2.3:1.
 
 Tokens live once in `web/src/styles/globals.css` (`@layer ui-sdk;` first, then `@import "tailwindcss"`, `@theme`).
 Project colour: a small square per project, colour picked deterministically from the slug (8-colour palette from the mockup).

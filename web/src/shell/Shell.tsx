@@ -8,6 +8,7 @@ import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } f
 import { Copy, FileText, FolderKanban, KeyRound, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, Menu as MenuIcon, Moon, Paperclip, ScrollText, Search, ShieldCheck, Sun, Trash2, Users } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import markUrl from "../assets/brain-mark.svg";
 import { api, type Me, type SearchHit } from "../api";
 import { Callout, errorText, ShellContext, useApi } from "../ui";
 
@@ -72,7 +73,7 @@ function Sidebar({ me, openPalette, drawer }: { me: Me; openPalette: () => void;
   );
   return (
     <aside className={`side${drawer ? " side-drawer" : ""}`}>
-      <div className="brand"><div className="logo" aria-hidden="true">b</div>brain<span className="tag" style={{ marginLeft: "auto" }}>{me.role}</span></div>
+      <div className="brand"><img className="logo" src={markUrl} alt="" width="26" height="26" />brain<span className="tag" style={{ marginLeft: "auto" }}>{me.role}</span></div>
       <button type="button" className="search" onClick={openPalette}><Search size={15} aria-hidden="true" />Search everything<kbd>Ctrl K</kbd></button>
       <nav aria-label="Main" style={{ display: "contents" }}>
         {MAIN.map(link)}

@@ -7,3 +7,6 @@ worker-configuration.d.ts
 *.exe
 /dist/
 __pycache__/
+web/dist/
+web/node_modules/
+*.tsbuildinfo

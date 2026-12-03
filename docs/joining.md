@@ -23,4 +23,4 @@ If the owner granted you shared secrets: `brain run --project <slug> -- <command
 
 ## Deleting and leaving
 
-In the web UI (`https://<their brain>/ui`) you can delete entries that nobody else has changed. The owner can restore them for 30 days. To leave, remove the connector, run `brain logout https://<their brain>`, and ask the owner to remove you.
+In the web UI (`https://<their brain>/dashboard`) you can delete entries that nobody else has changed. The owner can restore them for 30 days. To leave, remove the connector, run `brain logout https://<their brain>`, and ask the owner to remove you.

@@ -24,5 +24,5 @@ The start page of the web UI tells the owner when the nightly run failed or is t
 2. `python scripts/restore.py <dump.json> out`
 3. `wrangler d1 execute <db> --remote --file out/brain.sql`, and `out/secrets.sql` for brain-secrets.
 4. Files: copy `brain-backup/files/*` to the same names without `files/` in the files bucket, for example with rclone.
-5. Deploy. Keys are created again and everybody signs in again. **Everyone but the owner is locked** until the owner lets them back in at `/ui/people`, so nobody who was removed after the dump comes back by itself. **All secret grants are suspended** until the owner confirms them at `/ui/secrets`, so nothing that was revoked after the dump comes back by itself.
+5. Deploy. Keys are created again and everybody signs in again. **Everyone but the owner is locked** until the owner lets them back in at `/dashboard/people`, so nobody who was removed after the dump comes back by itself. **All secret grants are suspended** until the owner confirms them at `/dashboard/secrets`, so nothing that was revoked after the dump comes back by itself.
 6. Rules: devices refuse rules older than their own. `brain rules push` from a device puts the newest ones back.

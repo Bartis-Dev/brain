@@ -37,7 +37,8 @@ export default {
       if (!(await l.limit({ key: `${path}:${ipOf(req)}` })).success) return tooMany();
     }
     const r = await oauth(env).fetch(req, env as any, ctx);
-    return r.status === 401 && (await limited(env, ipOf(req))) ? tooMany() : r;
+    // An expired dashboard session answers 401 to several calls at once; those must not eat the IP's sign-in budget.
+    return r.status === 401 && !path.startsWith("/dashboard/") && (await limited(env, ipOf(req))) ? tooMany() : r;
   },
 
   async scheduled(c: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {

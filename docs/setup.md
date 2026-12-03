@@ -18,7 +18,7 @@ Without secrets, leave the `services` line out. With secrets, deploy `secrets/` 
 
 ## 2. Sign-in provider
 
-Any OpenID Connect provider works (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, secret `OIDC_CLIENT_SECRET`). Both redirect addresses are needed: `https://<your brain>/callback` and `https://<your brain>/ui/callback`.
+Any OpenID Connect provider works (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, secret `OIDC_CLIENT_SECRET`). Both redirect addresses are needed: `https://<your brain>/callback` and `https://<your brain>/dashboard/callback`.
 
 Default: Cloudflare Access with a mail code. Zero Trust > Access > Applications > SaaS > OIDC, name `brain login`, scopes `openid email`, the two redirect addresses. The issuer is `https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client id>`.
 

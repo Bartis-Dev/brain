@@ -33,7 +33,7 @@ The script refuses a token that can see any other project. The Worker has no add
 
 ## Use
 
-Ask Claude, or look at `/ui/secrets`:
+Ask Claude, or look at `/dashboard/secrets`:
 
 1. "Link the shared secret db-password to project shop."
 2. "Give Dana the secrets of project shop." This grants what is linked at that moment. A secret linked later is not shared by itself.

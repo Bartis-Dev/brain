@@ -6,6 +6,8 @@ export interface Env {
   AUTH_LIMIT: RateLimit;
   /** Much lower: for requests that anybody can make and that write something. */
   SIGNIN_LIMIT: RateLimit;
+  /** The built web app (web/dist), served only after the session was checked. */
+  ASSETS: Fetcher;
   FILES: R2Bucket;
   BACKUP: R2Bucket;
   /** Service binding to the brain-secrets Worker. Absent: this brain runs without secrets. */

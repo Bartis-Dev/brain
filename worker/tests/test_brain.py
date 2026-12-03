@@ -113,12 +113,31 @@ class Browser:
             h["Content-Type"] = "application/x-www-form-urlencoded"
             h["Origin"] = BASE if origin is None else origin
         st, hd, raw = full(method, url, None, urllib.parse.urlencode(form).encode() if form is not None else None, h)
+        self.keep(hd)
+        return st, hd, raw
+
+    def keep(self, hd):
         for c in hd.get_all("Set-Cookie") or []:
             k, v = c.split(";")[0].split("=", 1)
             self.jar[k] = v
             if "Max-Age=0" in c:
                 self.jar.pop(k, None)
-        return st, hd, raw
+
+    def api(self, method, path, body=None, origin=None, ctype="application/json", raw=False):
+        """Calls /dashboard/api/<path> like the app does. Returns (status, headers, parsed JSON), or the text with raw=True."""
+        h, data = {"Cookie": "; ".join(f"{k}={v}" for k, v in self.jar.items())}, None
+        if method != "GET":
+            h["Origin"] = BASE if origin is None else origin
+            h["Content-Type"] = ctype
+            data = body if isinstance(body, bytes) else json.dumps({} if body is None else body).encode()
+        st, hd, text = full(method, "/dashboard/api/" + path, None, data, h)
+        self.keep(hd)
+        if raw:
+            return st, hd, text
+        try:
+            return st, hd, json.loads(text)
+        except ValueError:
+            return st, hd, text
 
     def follow(self, st, hd, raw):
         while st in (302, 303) and (hd["Location"].startswith((BASE, UP, "/"))):
@@ -173,7 +192,7 @@ def cli_token(mail, **kw):
 def web(mail):
     who(mail)
     b = Browser()
-    st, hd, raw = b.follow(*b.go("GET", "/ui"))
+    st, hd, raw = b.follow(*b.go("GET", "/dashboard"))
     assert st == 200, (st, raw[-300:])
     return b
 
@@ -670,105 +689,151 @@ def test_only_the_cli_client_gets_secrets():
 
 # --- web UI ----------------------------------------------------------------
 
+def web_asset():
+    d = os.path.join(os.path.dirname(ROOT), "web", "dist", "dashboard", "assets")
+    return os.path.join(d, sorted(os.listdir(d))[0])
+
+
 @test
-def test_ui_needs_a_session_and_sets_safe_cookies_and_headers():
-    st, hd, _ = full("GET", "/ui/people")
-    assert st == 303 and hd["Location"] == "/ui/login"
-    assert full("POST", "/ui/new-key", None, b"")[0] == 401
+def test_dashboard_needs_a_session_and_sets_safe_cookies_and_headers():
+    st, hd, _ = full("GET", "/dashboard/people")
+    assert st == 303 and hd["Location"] == "/dashboard/login"
+    st, hd, raw = full("GET", "/dashboard/api/me")
+    assert st == 401 and json.loads(raw) == {"error": "sign in"} and hd["Cache-Control"] == "no-store"
+    assert full("POST", "/dashboard/api/new-key", None, b"")[0] == 401
+    st, hd, _ = full("GET", "/dashboard/assets/" + os.path.basename(web_asset()))
+    assert st == 200 and hd["Cache-Control"] == "public, max-age=31536000, immutable" and hd["X-Content-Type-Options"] == "nosniff", "assets need no session"
+    assert full("GET", "/dashboard/assets/nope.js")[0] == 404
     who(OWNER)
     b = Browser()
-    st, hd, _ = b.go("GET", "/ui/login")
+    st, hd, _ = b.go("GET", "/dashboard/login")
     st, hd, _ = b.go("GET", hd["Location"])
     assert Browser().go("GET", hd["Location"])[0] == 400, "callback without the login cookie"
     st, hd, _ = b.go("GET", hd["Location"])
+    assert hd["Location"] == "/dashboard"
     c = [x for x in hd.get_all("Set-Cookie") if x.startswith("__Host-brain=")][0]
     assert all(f in c for f in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=43200")), c
-    st, hd, raw = b.go("GET", "/ui")
-    csp = hd["Content-Security-Policy"]
-    assert st == 200 and "default-src 'none'" in csp and "script" not in csp and "frame-ancestors 'none'" in csp, csp
-    assert "<script" not in raw and hd["X-Content-Type-Options"] == "nosniff" and hd["Cache-Control"] == "no-store"
+    for p in ("/dashboard", "/dashboard/", "/dashboard/projects/pa"):
+        st, hd, raw = b.go("GET", p)
+        csp = hd["Content-Security-Policy"]
+        assert st == 200 and hd["Content-Type"].startswith("text/html"), (p, st)
+        assert csp == ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; "
+                       "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"), csp
+        assert hd["X-Content-Type-Options"] == "nosniff" and hd["Cache-Control"] == "no-store" and hd["X-Frame-Options"] == "DENY"
+        assert hd["Strict-Transport-Security"] and hd["Referrer-Policy"] == "same-origin"
+    st, hd, data = b.api("GET", "me")
+    assert st == 200 and hd["Content-Type"].startswith("application/json") and hd["Cache-Control"] == "no-store"
+    assert data == {"name": "Olga", "role": "owner", "brain": "Test brain", "publicUrl": BASE, "secrets": True}, data
 
 
 @test
-def test_ui_pages_per_role():
+def test_old_ui_paths_redirect():
+    for old, new in (("/ui", "/dashboard"), ("/ui/project/pa", "/dashboard/projects/pa"), ("/ui/project/", "/dashboard/projects/-"), ("/ui/people", "/dashboard/people"),
+                     ("/ui/entry/notes/3", "/dashboard/entry/notes/3"), ("/ui/history/projects/pa", "/dashboard/history/projects/pa"), ("/ui/keys?x=1", "/dashboard/keys?x=1"), ("/", "/dashboard")):
+        st, hd, _ = full("GET", old)
+        assert st == 303 and hd["Location"] == new, (old, st, hd.get("Location"))
+    assert full("POST", "/ui/new-key", None, b"")[0] == 404
+
+
+@test
+def test_dashboard_api_per_role():
     member("dora", pa="write", pr="read"), admin()
-    pages = {"/ui": "OAM", "/ui/people": "OA", "/ui/secrets": "OA", "/ui/log": "OA", "/ui/keys": "O", "/ui/trash": "O", "/ui/project/pa": "OAM", "/ui/project/": "OA", "/ui/project/px": "OA"}
+    pages = {"me": "OAM", "overview": "OAM", "projects": "OAM", "project/pa": "OAM", "project/-": "OA", "project/px": "OA", "todos": "OAM", "roadmaps": "OAM", "notes": "OAM",
+             "files": "OAM", "search?q=a": "OAM", "people": "OA", "secrets": "OA", "log": "OA", "keys": "O", "trash": "O", "todos?project=px": "OA", "notes?project=-": "OA"}
     call("project_save", slug="px", name="px")
     up(bw={"up": True, "secrets": []})
     for mail, r in ((OWNER, "O"), ("ada@example.com", "A"), ("dora@example.com", "M")):
         b = web(mail)
         for p, roles in pages.items():
-            st, _, raw = b.go("GET", p)
-            assert (st == 200) == (r in roles), (p, r, st, raw[-200:])
+            st, _, data = b.api("GET", p)
+            assert (st == 200) == (r in roles), (p, r, st, data)
         if r != "O":
-            for p, f in (("/ui/new-key", {"name": "x", "purpose": "export"}), ("/ui/purge", {"kind": "notes", "id": 1, "sure": "PURGE"}), ("/ui/restore", {"kind": "notes", "id": 1}),
-                         ("/ui/revert", {"id": 1}), ("/ui/reset-sign-in", {"mail": OWNER}), ("/ui/confirm-grants", {}), ("/ui/revoke-key", {"id": 1})):
-                assert b.go("POST", p, f)[0] == 400, (p, r)
+            for p, f in (("new-key", {"name": "x", "purpose": "export"}), ("purge", {"kind": "notes", "id": 1, "sure": "PURGE"}), ("restore", {"kind": "notes", "id": 1}),
+                         ("revert", {"id": 1}), ("reset-sign-in", {"mail": OWNER}), ("confirm-grants", {}), ("revoke-key", {"id": 1}), ("purge-history", {"entity": "projects", "key": "pa", "sure": "PURGE"})):
+                assert b.api("POST", p, f)[0] == 400, (p, r)
         if r == "M":
-            for p, f in (("/ui/invite", {"mail": "z@example.com", "role": "member"}), ("/ui/person", {"mail": "dora@example.com", "role": "admin"}), ("/ui/remove-person", {"mail": "ada@example.com"})):
-                assert b.go("POST", p, f)[0] == 400, p
+            for p, f in (("invite", {"mail": "z@example.com", "role": "member"}), ("person", {"mail": "dora@example.com", "role": "admin"}), ("remove-person", {"mail": "ada@example.com"})):
+                assert b.api("POST", p, f)[0] == 400, p
     assert not d1("SELECT 1 FROM user_mails WHERE mail='z@example.com'") and d1("SELECT 1 FROM user_mails WHERE mail='ada@example.com'")
 
 
 @test
-def test_ui_refuses_foreign_origin():
+def test_dashboard_refuses_foreign_origin_wrong_content_type_and_odd_bodies():
     b = web(OWNER)
     for o in ("https://evil.example", "", "null"):
-        assert b.go("POST", "/ui/new-key", {"name": "evil", "purpose": "export"}, origin=o)[0] == 403, o
+        assert b.api("POST", "new-key", {"name": "evil", "purpose": "export"}, origin=o)[0] == 403, o
+    body = json.dumps({"name": "evil", "purpose": "export"}).encode()
+    for t in ("application/x-www-form-urlencoded", "text/plain", "multipart/form-data; boundary=x", ""):
+        assert b.api("POST", "new-key", body, ctype=t)[0] == 415, t
     assert not d1("SELECT 1 FROM api_keys WHERE name='evil'")
+    assert b.api("POST", "new-key", body, ctype="application/json; charset=utf-8")[0] == 200
+    d1("DELETE FROM api_keys WHERE name='evil'")
+    for odd in (b"not json", b"[1]", b'{"name": {"a": 1}, "purpose": "export"}', b'{"name": ["x"], "purpose": "export"}'):
+        assert b.api("POST", "new-key", odd)[0] == 400, odd
+    assert not d1("SELECT 1 FROM api_keys WHERE name='evil'")
+    assert b.api("PUT", "new-key", {})[0] == 405 and b.api("GET", "nope")[0] == 400
 
 
 @test
-def test_ui_session_ends():
+def test_dashboard_session_ends():
     member("gina", pg="read")
     b = web("gina@example.com")
     confirm("person_remove", mail="gina@example.com")
-    assert b.go("GET", "/ui")[0] == 303
+    assert b.go("GET", "/dashboard")[0] == 303 and b.api("GET", "me")[0] == 401
     b = web(OWNER)
     jar = dict(b.jar)
-    assert b.go("POST", "/ui/logout", {})[0] == 200
+    st, hd, data = b.api("POST", "logout", {})
+    assert st == 200 and data == {"ok": True} and "Max-Age=0" in "".join(hd.get_all("Set-Cookie"))
     b.jar = jar
-    assert b.go("GET", "/ui")[0] == 303, "cookie still valid after sign-out"
+    assert b.go("GET", "/dashboard")[0] == 303, "cookie still valid after sign-out"
+    assert b.api("GET", "me")[0] == 401
     b = web(OWNER)
     d1("UPDATE web_sessions SET expires_at = datetime('now', '-1 second')")
-    assert b.go("GET", "/ui")[0] == 303
+    assert b.go("GET", "/dashboard")[0] == 303
 
 
 @test
-def test_ui_key_is_shown_once_and_works():
+def test_dashboard_key_is_shown_once_and_works():
     b = web(OWNER)
-    st, _, raw = b.go("POST", "/ui/new-key", {"name": "script", "purpose": "rules-read"})
-    key = re.search(r"brain_[A-Za-z0-9_-]{40,}", raw)[0]
-    assert http("GET", "/rules", key)[0] == 200 and key not in b.go("GET", "/ui/keys")[2]
+    st, _, data = b.api("POST", "new-key", {"name": "script", "purpose": "rules-read"})
+    key = data["key"]
+    assert st == 200 and re.fullmatch(r"brain_[A-Za-z0-9_-]{40,}", key)
+    assert http("GET", "/rules", key)[0] == 200 and key not in json.dumps(b.api("GET", "keys")[2])
     i = d1("SELECT id FROM api_keys WHERE name='script'")[0]["id"]
-    assert b.go("POST", "/ui/revoke-key", {"id": i})[0] == 303 and http("GET", "/rules", key)[0] == 401
-    assert b.go("POST", "/ui/new-key", {"name": "x", "purpose": "admin"})[0] == 400
+    assert b.api("POST", "revoke-key", {"id": i})[0] == 200 and http("GET", "/rules", key)[0] == 401
+    assert [k["revoked_at"] is not None for k in b.api("GET", "keys")[2]["keys"] if k["id"] == i] == [True]
+    assert b.api("POST", "new-key", {"name": "x", "purpose": "admin"})[0] == 400
 
 
 @test
-def test_ui_escapes_content():
+def test_dashboard_data_is_json_and_the_page_has_no_inline_script():
     x = "<script>alert(1)</script><img src=x onerror=alert(2)>"
     ok("project_save", slug="xss", name=x, purpose=x)
     ok("note_save", key="xss", project="xss", title=x, body=x)
     ok("note_save", key="xss", project="xss", body=x + "2", expected_version=1)
     i = d1("SELECT id FROM notes WHERE key='xss'")[0]["id"]
     b = web(OWNER)
-    for p in ("/ui", "/ui/project/xss", f"/ui/entry/notes/{i}", f"/ui/history/notes/{i}", "/ui/people"):
-        raw = b.go("GET", p)[2]
-        assert "<script" not in raw and "<img" not in raw, p
+    for p in ("overview", "projects", "project/xss", f"entry/notes/{i}", f"history/notes/{i}", "people", "search?q=script"):
+        st, hd, raw = b.api("GET", p, raw=True)
+        assert st == 200 and hd["Content-Type"].startswith("application/json") and hd["X-Content-Type-Options"] == "nosniff", p
+    assert b.api("GET", "project/xss")[2]["project"]["name"] == x and b.api("GET", f"entry/notes/{i}")[2]["body"] == x + "2"
+    st, hd, raw = b.go("GET", "/dashboard/projects/xss")
+    csp = hd["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "unsafe-inline" not in csp and "<script>alert" not in raw and "onerror" not in raw
 
 
 @test
-def test_ui_invite_and_change_person():
+def test_dashboard_invite_and_change_person():
     b = web(OWNER)
     call("project_save", slug="pi", name="pi")
-    assert b.go("POST", "/ui/invite", {"mail": "Hans@Example.com", "name": "hans", "role": "member", "p:pi": "write"})[0] == 303
+    st, _, data = b.api("POST", "invite", {"mail": "Hans@Example.com", "name": "hans", "role": "member", "p:pi": "write"})
+    assert st == 200 and data["ok"] and "hans@example.com" in data["summary"] and data["rotate_these_secrets"] == [], data
     t = token("hans@example.com")["access_token"]
     ok("todo_add", t, text="x", project="pi")
-    b.go("POST", "/ui/person", {"mail": "hans@example.com", "name": "hans", "role": "member", "p:pi": "read"})
+    b.api("POST", "person", {"mail": "hans@example.com", "name": "hans", "role": "member", "p:pi": "read"})
     fails("todo_add", t, text="x", project="pi")
-    assert b.go("POST", "/ui/invite", {"mail": "not a mail", "role": "member"})[0] == 400
-    b.go("POST", "/ui/remove-person", {"mail": "hans@example.com"})
+    assert b.api("POST", "invite", {"mail": "not a mail", "role": "member"})[0] == 400
+    assert b.api("POST", "remove-person", {"mail": "hans@example.com"})[0] == 200
     assert rpc("tools/list", key=t)[0] == 403
 
 
@@ -777,7 +842,7 @@ def note_id(key):
 
 
 @test
-def test_ui_delete_restore_rules():
+def test_dashboard_delete_restore_rules():
     m = member("dora", pa="write", pr="read")
     b = web("dora@example.com")
     ok("note_save", m, key="d-own", project="pa", title="T", body="1")
@@ -788,28 +853,30 @@ def test_ui_delete_restore_rules():
     call("project_save", slug="px", name="px")
     ok("note_save", key="d-foreign", project="px", title="T", body="1")
     for k in ("d-owner", "d-both", "d-foreign"):
-        assert b.go("POST", "/ui/delete", {"kind": "notes", "id": note_id(k)})[0] == 400, k
+        assert b.api("POST", "delete", {"kind": "notes", "id": note_id(k)})[0] == 400, k
     i = note_id("d-own")
-    assert b.go("POST", "/ui/delete", {"kind": "notes", "id": i})[0] == 303
+    st, _, data = b.api("POST", "delete", {"kind": "notes", "id": i})
+    assert st == 200 and data == {"ok": True, "project": "pa"}
     fails("note_get", m, key="d-own", project="pa")
-    assert b.go("GET", f"/ui/entry/notes/{i}")[0] == 400 and b.go("GET", f"/ui/history/notes/{i}")[0] == 400
+    assert b.api("GET", f"entry/notes/{i}")[0] == 400 and b.api("GET", f"history/notes/{i}")[0] == 400
     assert "d-own" not in [h["key"] for h in ok("search", query="d-own")]
     ok("note_save", m, key="d-own", project="pa", title="T", body="new")
     o = web(OWNER)
-    assert "Note" in o.go("GET", "/ui/trash")[2]
-    assert o.go("POST", "/ui/restore", {"kind": "notes", "id": i})[0] == 400, "a newer note has the key"
-    o.go("POST", "/ui/delete", {"kind": "notes", "id": note_id("d-own")})
-    assert o.go("POST", "/ui/restore", {"kind": "notes", "id": i})[0] == 303
+    assert any(e["kind"] == "notes" and e["id"] == i and e["label"] == "T" for e in o.api("GET", "trash")[2]["entries"])
+    assert o.api("GET", f"entry/notes/{i}")[2]["deleted"]
+    assert o.api("POST", "restore", {"kind": "notes", "id": i})[0] == 400, "a newer note has the key"
+    o.api("POST", "delete", {"kind": "notes", "id": note_id("d-own")})
+    assert o.api("POST", "restore", {"kind": "notes", "id": i})[0] == 200
     assert ok("note_get", m, key="d-own", project="pa")["body"] == "1"
-    assert b.go("POST", "/ui/delete", {"kind": "users", "id": 1})[0] == 400
+    assert b.api("POST", "delete", {"kind": "users", "id": 1})[0] == 400
 
 
 @test
-def test_ui_revert():
+def test_dashboard_revert():
     ok("note_save", key="rev", title="T", body="first")
     ok("note_save", key="rev", body="second", expected_version=1)
     h = d1(f"SELECT id FROM history WHERE entity='notes' AND entity_key='{note_id('rev')}'")[0]["id"]
-    assert web(OWNER).go("POST", "/ui/revert", {"id": h})[0] == 200
+    assert web(OWNER).api("POST", "revert", {"id": h})[0] == 200
     n = ok("note_get", key="rev")
     assert (n["body"], n["version"]) == ("first", 3), n
 
@@ -822,8 +889,132 @@ def test_moved_entry_does_not_show_its_old_project():
     i = note_id("mv")
     ok("entry_move", kind="notes", id=i, to_project="pa")
     assert ok("note_get", m, key="mv", project="pa")["body"]
-    assert "hidden-before-move" not in web("dora@example.com").go("GET", f"/ui/history/notes/{i}")[2]
+    st, _, data = web("dora@example.com").api("GET", f"history/notes/{i}")
+    assert st == 200 and "hidden-before-move" not in json.dumps(data)
     fails("entry_move", m, kind="notes", id=i, to_project="pa")
+
+
+@test
+def test_dashboard_todos_follow_the_rights_of_the_project():
+    m = member("dora", pa="write", pr="read")
+    call("project_save", slug="px", name="px")
+    for p, t in (("pr", "in-read"), ("px", "in-px"), ("pa", "in-write")):
+        ok("todo_add", project=p, text=t)
+    ids = {r["text"]: r["id"] for r in d1("SELECT id, text FROM todos WHERE text IN ('in-read', 'in-px', 'in-write')")}
+    b = web("dora@example.com")
+    st, _, data = b.api("POST", "todos", {"text": "from-dora", "project": "pa"})
+    assert st == 200 and data["ok"] and data["todo"]["version"] == 1, data
+    assert d1("SELECT created_by FROM todos WHERE text='from-dora'")[0]["created_by"] != 1
+    st, _, data = b.api("POST", "todos", {"text": "no-1", "project": "pr"})
+    assert st == 400 and "not change" in data["error"], data
+    assert b.api("POST", "todos", {"text": "no-2", "project": "px"})[0] == 400, "a foreign project is like a missing one"
+    assert b.api("POST", "todos", {"text": "no-3"})[0] == 400 and b.api("POST", "todos", {"text": "no-4", "project": "-"})[0] == 400, "a member names the project"
+    assert b.api("POST", "todos", {"text": "", "project": "pa"})[0] == 400 and b.api("POST", "todos", {"project": "pa"})[0] == 400
+    assert not d1("SELECT 1 FROM todos WHERE text LIKE 'no-%'")
+    # todo_set: write access to the project of the row
+    i = ids["in-write"]
+    st, _, data = b.api("POST", f"todos/{i}", {"status": "done"})
+    assert st == 200 and data["todo"]["status"] == "done" and d1(f"SELECT done_at FROM todos WHERE id={i}")[0]["done_at"], data
+    assert b.api("POST", f"todos/{i}", {"text": "renamed"})[2]["todo"]["status"] == "done", "text only keeps the status"
+    st, _, data = b.api("POST", f"todos/{i}", {"status": "open", "text": "renamed 2"})
+    assert data["todo"] == {"id": i, "status": "open", "text": "renamed 2", "version": 4} and d1(f"SELECT done_at FROM todos WHERE id={i}")[0]["done_at"] is None, data
+    assert [t["text"] for t in ok("todo_list", m, project="pa") if t["text"] in ("renamed 2", "from-dora")] == ["renamed 2", "from-dora"]
+    assert b.api("POST", f"todos/{i}", {"status": "dropped"})[0] == 200
+    # read only, another project and a missing id
+    j = ids["in-read"]
+    st, _, data = b.api("POST", f"todos/{j}", {"status": "done"})
+    assert st == 400 and "not change" in data["error"] and d1(f"SELECT status FROM todos WHERE id={j}")[0]["status"] == "open", data
+    st, _, foreign = b.api("POST", f"todos/{ids['in-px']}", {"status": "done"})
+    st2, _, missing = b.api("POST", "todos/99999", {"status": "done"})
+    assert st == st2 == 400 and foreign == missing == {"error": "No such todo."} and d1(f"SELECT status FROM todos WHERE id={ids['in-px']}")[0]["status"] == "open"
+    for bad in ({"status": "finished"}, {}, {"text": ""}):
+        assert b.api("POST", f"todos/{i}", bad)[0] == 400, bad
+    # what a member sees
+    seen = {t["text"] for t in b.api("GET", "todos")[2]["todos"]}
+    assert {"in-read", "from-dora", "renamed 2"} <= seen and "in-px" not in seen, seen
+    assert "renamed 2" in {t["text"] for t in b.api("GET", "todos?status=dropped")[2]["todos"]} and "from-dora" not in {t["text"] for t in b.api("GET", "todos?status=dropped")[2]["todos"]}
+    rows = {t["text"]: t["writable"] for t in b.api("GET", "todos?project=pr")[2]["todos"]}
+    assert rows["in-read"] is False and all(v is False for v in rows.values()), rows
+    assert b.api("GET", "todos?status=x")[0] == 400 and b.api("GET", "todos?project=px")[0] == 400
+    assert {p["slug"]: p["writable"] for p in b.api("GET", "todos")[2]["projects"]} == {"pa": True, "pr": False}
+    # the owner may use todos without a project
+    o = web(OWNER)
+    assert o.api("POST", "todos", {"text": "global-todo"})[0] == 200
+    g = [t for t in o.api("GET", "todos?project=-")[2]["todos"] if t["text"] == "global-todo"]
+    assert g and g[0]["project"] is None and o.api("POST", f"todos/{g[0]['id']}", {"status": "done"})[0] == 200
+    assert o.api("POST", f"todos/{j}", {"status": "done"})[0] == 200
+
+
+@test
+def test_dashboard_overview_projects_and_search():
+    m = member("dora", pa="write", pr="read")
+    call("project_save", slug="px", name="px")
+    call("project_save", slug="pov", name="pov")
+    ok("work_state_set", project="pov", doing="the-doing", next_step="the-next")
+    ok("todo_add", project="px", text="needle-in-px")
+    t = ok("todo_add", project="pa", text="needle-in-pa")
+    ok("todo_set", id=t["id"], project="pa", status="open")
+    o = web(OWNER).api("GET", "overview")[2]
+    assert set(o) == {"projects", "counts", "todos", "activity", "backup"}, set(o)
+    assert {"active", "paused", "done", "open_todos", "notes", "roadmap_doing", "roadmap_done"} == set(o["counts"]) and o["counts"]["open_todos"] >= 2
+    pov = [p for p in o["projects"] if p["slug"] == "pov"][0]
+    assert pov["doing"] == "the-doing" and pov["next_step"] == "the-next" and pov["open_todos"] == 0 and {"name", "status", "purpose", "work_updated_at"} <= set(pov)
+    assert len(o["todos"]) <= 8 and o["todos"][0]["id"] == max(x["id"] for x in o["todos"]) and {"id", "text", "project", "project_name", "created_at", "version"} <= set(o["todos"][0])
+    assert o["activity"] and len(o["activity"]) <= 10 and {"at", "who", "entity", "key", "project"} <= set(o["activity"][0])
+    dora = web("dora@example.com")
+    d = dora.api("GET", "overview")[2]
+    assert {p["slug"] for p in d["projects"]} <= {"pa", "pr"} and d["backup"] is None
+    assert all(x["project"] in ("pa", "pr") for x in d["todos"]) and all(a["project"] in ("pa", "pr") for a in d["activity"]), d
+    assert not {"rules", "hooks", "secret_index"} & {a["entity"] for a in d["activity"]}
+    assert set(o["backup"]) >= {"ran", "at", "failed", "canary", "late", "scrub_pending"}, o["backup"]
+    # a deleted entry's history stays the owner's
+    t2 = ok("todo_add", project="pa", text="to-delete")
+    ok("todo_set", id=t2["id"], project="pa", status="open")
+    r = web(OWNER).api("POST", "delete", {"kind": "todos", "id": t2["id"]})
+    assert r[0] == 200, r
+    gone = ("todos", str(t2["id"]))
+    seen = lambda b: {(a["entity"], a["key"]) for a in b.api("GET", "overview")[2]["activity"]}
+    assert gone in seen(web(OWNER)), seen(web(OWNER))
+    assert gone not in seen(dora), seen(dora)
+    for p, f in (("revoke-key", {}), ("revert", {"id": "x"})):
+        r = web(OWNER).api("POST", p, f)
+        assert r[0] == 400, (p, r)
+    lst = dora.api("GET", "projects")[2]["projects"]
+    assert {p["slug"] for p in lst} == {"pa", "pr"} and {"open_todos", "notes", "files", "roadmap_total", "roadmap_done"} <= set(lst[0])
+    # search is the MCP search, limited to what the caller may see
+    found = lambda b, q: sorted((r["kind"], r["project"]) for r in b.api("GET", "search?q=" + q)[2]["results"])
+    assert found(web(OWNER), "needle-in") == [("todo", "pa"), ("todo", "px")] and found(dora, "needle-in") == [("todo", "pa")]
+    assert dora.api("GET", "search?q=")[2] == {"results": []} and [r["kind"] for r in ok("search", m, query="needle-in")] == ["todo"]
+
+
+@test
+def test_dashboard_roadmap_notes_files_and_download_link():
+    m = member("ines", pin="write")
+    call("project_save", slug="pfl", name="pfl")
+    for ph, out, st in (("Phase 1", "first", "done"), ("Phase 1", "second", "doing"), ("Phase 2", "third", "open")):
+        r = ok("roadmap_save", project="pin", phase=ph, outcome=out)
+        ok("roadmap_save", project="pin", id=r["id"], status=st, expected_version=r["version"])
+    ok("roadmap_save", project="pfl", phase="Other", outcome="not-for-ines")
+    ok("note_save", m, key="n1", project="pin", title="Note one", body="x")
+    f = ok("file_upload_link", m, name="dl.txt", project="pin")
+    pending = ok("file_upload_link", m, name="pending.txt", project="pin")
+    assert full("PUT", f["upload"], None, b"hello")[0] == 201
+    b = web("ines@example.com")
+    r = b.api("GET", "roadmaps")[2]["projects"]
+    assert [p["slug"] for p in r] == ["pin"] and [(i["phase"], i["outcome"], i["status"]) for i in r[0]["items"]] == [("Phase 1", "first", "done"), ("Phase 1", "second", "doing"), ("Phase 2", "third", "open")]
+    p = b.api("GET", "project/pin")[2]
+    assert p["writable"] and [i["status"] for i in p["roadmap"]] == ["done", "doing", "open"] and p["work_state"] is None
+    assert "n1" in [n["key"] for n in p["notes"]] and "body" not in p["notes"][0] and "dl.txt" in [x["name"] for x in p["files"]] and "pending.txt" not in [x["name"] for x in p["files"]], p
+    assert "Note one" in [n["title"] for n in b.api("GET", "notes?project=pin")[2]["notes"]] and b.api("GET", "files")[2]["files"][0]["project_name"] == "pin"
+    st, _, data = b.api("POST", f"files/{f['id']}/link", {})
+    assert st == 200 and data["name"] == "dl.txt" and data["valid_minutes"] == 5 and full("GET", data["download"])[2] == "hello"
+    assert b.api("POST", f"files/{pending['id']}/link", {})[0] == 400, "not uploaded yet"
+    other = ok("file_upload_link", name="foreign.txt", project="pfl")
+    assert full("PUT", other["upload"], None, b"x")[0] == 201 and b.api("POST", f"files/{other['id']}/link", {})[0] == 400
+    assert web(OWNER).api("POST", f"files/{other['id']}/link", {})[0] == 200
+    assert b.api("GET", "project/pfl")[0] == 400 and b.api("GET", "project/-")[0] == 400
+    pf = web(OWNER).api("GET", "project/pfl")[2]
+    assert pf["project"]["slug"] == "pfl" and pf["project"]["remotes"] == [] and pf["writable"]
 
 
 def nightly():
@@ -853,13 +1044,13 @@ def test_nightly_backup_and_purge():
     assert "purge-me-1" in dump and "purge-me-2" in dump
     assert "api_keys" not in json.loads(dump)["tables"] and hashlib.sha256(KEY.encode()).hexdigest() not in dump
     b = web(OWNER)
-    assert b.go("POST", "/ui/purge", {"kind": "notes", "id": i, "sure": "no"})[0] == 400
-    assert b.go("POST", "/ui/purge", {"kind": "notes", "id": i, "sure": "PURGE"})[0] == 303
+    assert b.api("POST", "purge", {"kind": "notes", "id": i, "sure": "no"})[0] == 400
+    assert b.api("POST", "purge", {"kind": "notes", "id": i, "sure": "PURGE"})[0] == 200
     time.sleep(2)
     assert "purge-me" not in http("GET", "/export", EXPORT)[1] and "purge-me" not in backup_dump()
     ok("note_save", key="old", title="T", body="old-one")
     j = note_id("old")
-    b.go("POST", "/ui/delete", {"kind": "notes", "id": j})
+    b.api("POST", "delete", {"kind": "notes", "id": j})
     d1(f"UPDATE notes SET deleted_at = datetime('now', '-31 days') WHERE id={j}")
     nightly()
     assert not d1(f"SELECT 1 FROM notes WHERE id={j}") and not d1(f"SELECT 1 FROM history WHERE entity='notes' AND entity_key='{j}'")
@@ -982,11 +1173,11 @@ def test_secrets_grant_fetch_revoke():
 
 
 @test
-def test_secret_values_never_leave_through_mcp_ui_or_export():
+def test_secret_values_never_leave_through_mcp_dashboard_or_export():
     link_all()
     b, seen = web(OWNER), ""
-    for p in ("/ui", "/ui/secrets", "/ui/log", "/ui/project/ps"):
-        seen += b.go("GET", p)[2]
+    for p in ("overview", "secrets", "log", "project/ps", "people", "projects"):
+        seen += json.dumps(b.api("GET", p)[2])
     seen += json.dumps(ok("shared_secret_list")) + json.dumps(ok("project_get", slug="ps")) + http("GET", "/export", EXPORT)[1]
     assert "db-password" in seen and "value-one" not in seen and "value-two" not in seen
     t = token(OWNER)["access_token"]
@@ -1027,8 +1218,8 @@ def test_suspended_grants_give_nothing_until_confirmed():
     d1("UPDATE grants SET suspended = 1", "brain-secrets")
     assert fetch(t, "ps")[0] == 400
     b = web(OWNER)
-    assert "suspended" in b.go("GET", "/ui/secrets")[2]
-    b.go("POST", "/ui/confirm-grants", {})
+    assert b.api("GET", "secrets")[2]["suspended"] == 1
+    assert b.api("POST", "confirm-grants", {})[0] == 200
     assert fetch(t, "ps")[0] == 200
 
 
@@ -1169,7 +1360,7 @@ def test_every_file_is_backed_up():
     for f in (late, early):
         k = d1(f"SELECT r2_key FROM files WHERE id={f['id']}")[0]["r2_key"]
         assert stored("files/" + k), f
-    web(OWNER).go("POST", "/ui/purge", {"kind": "files", "id": early["id"], "sure": "PURGE"})
+    web(OWNER).api("POST", "purge", {"kind": "files", "id": early["id"], "sure": "PURGE"})
     again = ok("file_upload_link", name="again")
     assert again["id"] > early["id"], "a file id was reused"
 
@@ -1179,8 +1370,7 @@ def test_saving_a_person_keeps_archived_projects():
     call("project_save", slug="parch", name="parch")
     member("xenia", parch="write", pon="read")
     ok("project_save", slug="parch", status="archived", expected_version=1)
-    raw = web(OWNER).go("GET", "/ui/people")[2]
-    assert 'name="p:parch"' in raw or 'name="p&#58;parch"' in raw
+    assert "parch" in [p["slug"] for p in web(OWNER).api("GET", "people")[2]["projects"]]
 
 
 @test
@@ -1196,16 +1386,16 @@ def test_purge_of_texts_without_an_entry_page():
     assert "leak-ws" in backup_dump()
     b = web(OWNER)
     for e, k in (("work_state", "pw"), ("projects", "pw"), ("secret_index", "k w")):
-        st, _, raw = b.go("GET", f"/ui/history/{e}/{urllib.parse.quote(k)}")
-        assert st == 200 and "leak-" in raw, (e, st)
-        assert b.go("POST", "/ui/purge-history", {"entity": e, "key": k, "sure": "no"})[0] == 400
-        assert b.go("POST", "/ui/purge-history", {"entity": e, "key": k, "sure": "PURGE"})[0] == 303
+        st, _, data = b.api("GET", f"history/{e}/{urllib.parse.quote(k)}")
+        assert st == 200 and "leak-" in json.dumps(data) and data["can_purge"], (e, st)
+        assert b.api("POST", "purge-history", {"entity": e, "key": k, "sure": "no"})[0] == 400
+        assert b.api("POST", "purge-history", {"entity": e, "key": k, "sure": "PURGE"})[0] == 200
     time.sleep(2)
     assert "leak-" not in http("GET", "/export", EXPORT)[1] and "leak-" not in backup_dump()
     assert ok("project_get", slug="pw")["work_state"]["doing"] == "clean"
     member("dora", pa="write", pr="read")
-    assert web("dora@example.com").go("POST", "/ui/purge-history", {"entity": "projects", "key": "pa", "sure": "PURGE"})[0] == 400
-    assert web("dora@example.com").go("GET", "/ui/history/secret_index/k%20w")[0] == 400
+    assert web("dora@example.com").api("POST", "purge-history", {"entity": "projects", "key": "pa", "sure": "PURGE"})[0] == 400
+    assert web("dora@example.com").api("GET", "history/secret_index/k%20w")[0] == 400
 
 
 @test
@@ -1214,15 +1404,15 @@ def test_person_locked_by_a_restore():
     d1("UPDATE users SET removed_at = datetime('now') WHERE name='yara'")
     assert rpc("tools/list", key=m)[0] == 403
     b = web(OWNER)
-    assert "yara" in b.go("GET", "/ui/people")[2]
+    assert "yara" in [p["name"] for p in b.api("GET", "people")[2]["locked"]]
     i = d1("SELECT id FROM users WHERE name='yara'")[0]["id"]
-    assert web_admin().go("POST", "/ui/unlock-person", {"id": i})[0] == 400
-    assert b.go("POST", "/ui/unlock-person", {"id": i})[0] == 303
+    assert web_admin().api("POST", "unlock-person", {"id": i})[0] == 400
+    assert b.api("POST", "unlock-person", {"id": i})[0] == 200
     assert rpc("tools/list", key=m)[0] == 200
     d1(f"UPDATE users SET removed_at = datetime('now') WHERE id={i}")
-    assert b.go("POST", "/ui/drop-person", {"id": i})[0] == 303
+    assert b.api("POST", "drop-person", {"id": i})[0] == 200
     assert not d1("SELECT 1 FROM user_mails WHERE mail='yara@example.com'")
-    assert b.go("POST", "/ui/unlock-person", {"id": i})[0] == 400, "a removed person came back"
+    assert b.api("POST", "unlock-person", {"id": i})[0] == 400, "a removed person came back"
 
 
 def web_admin():
@@ -1258,10 +1448,11 @@ def test_more_than_40_secrets_is_an_error():
 
 
 @test
-def test_secret_guard_in_ui_and_cli():
+def test_secret_guard_in_dashboard_and_cli():
     b = web(OWNER)
-    assert b.go("POST", "/ui/invite", {"mail": "q@example.com", "name": SECRETISH[0], "role": "member"})[0] == 400
-    assert b.go("POST", "/ui/new-key", {"name": SECRETISH[0], "purpose": "export"})[0] == 400
+    assert b.api("POST", "invite", {"mail": "q@example.com", "name": SECRETISH[0], "role": "member"})[0] == 400
+    assert b.api("POST", "new-key", {"name": SECRETISH[0], "purpose": "export"})[0] == 400
+    assert b.api("POST", "todos", {"text": SECRETISH[0], "project": "pa"})[0] == 400
     t = cli_token(OWNER)
     assert http("PUT", "/mcp/cli/rules", t, {"key": SECRETISH[0], "body": "x", "version": 1, "sig": "a" * 64})[0] == 400
     assert http("PUT", "/mcp/cli/hooks", t, {"key": "x", "body": "x", "purpose": SECRETISH[0]})[0] == 400
@@ -1276,7 +1467,7 @@ def test_rate_limits():
     assert rpc("tools/list", key=KEY)[0] == 200, "a valid key must not be limited"
     assert hits(429, lambda: http("GET", "/export")[0])
     assert hits(429, lambda: http("POST", "/oauth/register", None, {})[0])
-    assert hits(429, lambda: Browser().go("GET", "/ui/login")[0])
+    assert hits(429, lambda: Browser().go("GET", "/dashboard/login")[0])
 
 
 # --- harness ---------------------------------------------------------------
@@ -1298,8 +1489,20 @@ def strip(path):
     return json.loads(re.sub(r"^\s*//.*$", "", open(path, encoding="utf-8").read(), flags=re.M))
 
 
+def placeholder_web():
+    """The Worker needs web/dist to exist. Without a real build (npm run build in web/) a tiny page stands in; a real build is never touched."""
+    d = os.path.join(os.path.dirname(ROOT), "web", "dist", "dashboard")
+    if not os.path.exists(os.path.join(d, "index.html")):
+        os.makedirs(os.path.join(d, "assets"), exist_ok=True)
+        open(os.path.join(d, "index.html"), "w", encoding="utf-8").write('<!doctype html><meta charset="utf-8"><title>brain</title><div id="root">placeholder</div>')
+    if not os.path.isdir(os.path.join(d, "assets")) or not os.listdir(os.path.join(d, "assets")):
+        os.makedirs(os.path.join(d, "assets"), exist_ok=True)
+        open(os.path.join(d, "assets", "placeholder-0.js"), "w").write("// placeholder\n")
+
+
 def setup_local():
     global KEY, RULES, EXPORT, REVOKED, BASE, STATE, UP, CFG, CFG2
+    placeholder_web()
     STATE = tempfile.mkdtemp(prefix="brain-test-")
     KEY, RULES, EXPORT, REVOKED = ("brain_" + secrets.token_urlsafe(32) for _ in range(4))
     port, up_port = free_port(), free_port()
@@ -1343,6 +1546,20 @@ def setup_local():
     raise SystemExit("dev server did not start")
 
 
+def teardown(procs):
+    for p in procs:
+        kill(p)
+    if STATE:
+        time.sleep(1)
+        if os.environ.get("KEEP"):
+            print("state kept:", STATE)
+        else:
+            shutil.rmtree(STATE, ignore_errors=True)
+        for f in (CFG, CFG2):
+            if f and os.path.exists(f):
+                os.remove(f)
+
+
 def main():
     global KEY, BASE
     procs, failed = [], 0
@@ -1360,19 +1577,9 @@ def main():
                 print("PASS ", fn.__name__, flush=True)
             except Exception as e:
                 failed += 1
-                print("FAIL ", fn.__name__, type(e).__name__, str(e)[:500], flush=True)
+                print("FAIL ", fn.__name__, type(e).__name__, str(e)[:500], "line", __import__('traceback').extract_tb(e.__traceback__)[-1].lineno, flush=True)
     finally:
-        for p in procs:
-            kill(p)
-        if STATE:
-            time.sleep(1)
-            if os.environ.get("KEEP"):
-                print("state kept:", STATE)
-            else:
-                shutil.rmtree(STATE, ignore_errors=True)
-            for f in (CFG, CFG2):
-                if f and os.path.exists(f):
-                    os.remove(f)
+        teardown(procs)
     print("failed:", failed)
     sys.exit(1 if failed else 0)
 

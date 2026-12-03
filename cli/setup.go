@@ -301,7 +301,7 @@ func setupBitwarden(c *config) error {
 		name, purpose string
 		dst           *string
 	}{{rulesName, "rules-read", &c.RulesKeyID}, {exportName, "export", &c.ExportKeyID}} {
-		if *k.dst = id(k.name); *k.dst != "" || !yes("Store a "+k.purpose+" key (create it first at "+c.Own+"/ui/keys)?") {
+		if *k.dst = id(k.name); *k.dst != "" || !yes("Store a "+k.purpose+" key (create it first at "+c.Own+"/dashboard/keys)?") {
 			continue
 		}
 		v, err := hiddenInput("The " + k.purpose + " key")

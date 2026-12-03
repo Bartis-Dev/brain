@@ -2,11 +2,11 @@ import { AuthorizationError, authorizationErrorRedirect, OAuthProvider, type OAu
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type Caller, callerByMail, ipOf, tooMany } from "./auth";
 import { cliApi } from "./cli";
+import { dashboard } from "./dashboard";
 import type { Env } from "./env";
 import { html, page } from "./html";
 import { authorizeUrl, finish, newUpstream, type Upstream } from "./oidc";
 import { createServer } from "./tools";
-import { ui } from "./ui";
 
 type OAuthEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
 interface Props { mail: string; userId: number; at: number }
@@ -101,7 +101,7 @@ const pages = {
         headers.set("Location", redirectTo);
         return new Response(null, { status: 302, headers });
       }
-      return await ui(req, env, ctx);
+      return await dashboard(req, env, ctx);
     } catch (e) {
       if (e instanceof AuthorizationError) return message(400, "This page has expired", "Please start connecting again from your Claude app.");
       console.error(e);

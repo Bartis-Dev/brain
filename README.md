@@ -40,7 +40,7 @@ your devices ── bws with your own token ─> Bitwarden, all projects
 
 | Path | What |
 |---|---|
-| `worker/` | MCP endpoint, OAuth server, web UI, CLI API, nightly backup |
+| `worker/` | MCP endpoint, OAuth server, web dashboard (`/dashboard`), CLI API, nightly backup |
 | `secrets/` | the private Worker that reads Bitwarden (optional) |
 | `cli/` | the `brain` command, Go, one binary |
 | `scripts/` | owner steps and restore |

@@ -158,8 +158,10 @@ export function createServer(env: Env, c: Caller): McpServer {
     { query: z.string().min(1).max(200), project: slug.optional(), archived: z.boolean().default(false), limit: z.number().int().min(1).max(20).default(10) }, "read",
     (a) => search(env, c, a));
 
-  tool("work_state_set", "What is being worked on in a project and the next step. Changing needs expected_version.",
-    { project: slug, doing: short, next_step: short, expected_version: version }, "write",
+  // Every overview carries all work states, so they stay short; details go into notes.
+  const brief = z.string().max(400);
+  tool("work_state_set", "What is being worked on in a project and the next step, one or two sentences each (max 400 characters). Put details, logs, paths and hashes into a note and name its key here. Changing needs expected_version.",
+    { project: slug, doing: brief, next_step: brief, expected_version: version }, "write",
     async ({ project, expected_version, ...f }) => {
       await needProject(env, c, project, "write");
       return save(db, "work_state", { project }, f, expected_version, ["doing"], c, "project");

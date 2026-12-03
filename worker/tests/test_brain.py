@@ -329,6 +329,7 @@ def test_project_roadmap_todo_workstate_flow():
     t = ok("todo_add", text="do it", project="flow")
     ok("work_state_set", project="flow", doing="building", next_step="test")
     assert "version 1" in fails("work_state_set", project="flow", doing="x", next_step="")
+    fails("work_state_set", project="flow", doing="x" * 401, next_step="", expected_version=1)
     g = ok("project_get", slug="flow")
     assert g["roadmap"][0]["status"] == "done" and g["open_todos"][0]["text"] == "do it" and g["work_state"]["next_step"] == "test", g
     o = [p for p in ok("overview")["projects"] if p["slug"] == "flow"][0]

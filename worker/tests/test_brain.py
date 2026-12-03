@@ -2,13 +2,14 @@
   python -I tests/test_brain.py [test_name ...]   throwaway Workers, D1, KV and R2, fake sign-in provider and fake Bitwarden
   BRAIN_URL=... BRAIN_KEY=... python tests/test_brain.py --remote   read-only checks against a live brain
 """
-import base64, hashlib, html, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, hashlib, html, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WRANGLER = ["node", os.path.join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js")]
 REMOTE = "--remote" in sys.argv
 OWNER, OWNER2 = "owner@example.com", "owner2@example.com"
 KEY = RULES = EXPORT = REVOKED = BASE = STATE = UP = CFG = CFG2 = None
+UP2 = "http://unset.invalid"  # the second fake sign-in provider
 CLAUDE = "https://claude.ai/api/mcp/auth_callback"
 TESTS = []
 
@@ -97,8 +98,8 @@ def tools_of(key):
     return {t["name"]: t for t in rpc("tools/list", key=key)[1]["result"]["tools"]}
 
 
-def up(**kw):
-    assert full("POST", UP + "/set", None, kw)[0] == 200
+def up(to=None, **kw):
+    assert full("POST", (to or UP) + "/set", None, kw)[0] == 200
 
 
 class Browser:
@@ -140,7 +141,7 @@ class Browser:
             return st, hd, text
 
     def follow(self, st, hd, raw):
-        while st in (302, 303) and (hd["Location"].startswith((BASE, UP, "/"))):
+        while st in (302, 303) and (hd["Location"].startswith((BASE, UP, UP2, "/"))):
             st, hd, raw = self.go("GET", hd["Location"])
         return st, hd, raw
 
@@ -152,12 +153,12 @@ def register(redirect=CLAUDE, name="Claude"):
     return json.loads(raw)["client_id"]
 
 
-def who(mail, sub=None, **claims):
-    up(identity={"email": mail, "sub": sub or "sub-" + mail, **claims})
+def who(mail, sub=None, to=None, **claims):
+    up(to, identity={"email": mail, "sub": sub or "sub-" + mail, **claims})
 
 
-def authorize(client, redirect=CLAUDE, scope="brain", browser=None):
-    """Runs the flow up to the redirect back to the client. Returns (status, headers, body, verifier)."""
+def authorize(client, redirect=CLAUDE, scope="brain", browser=None, pick=None):
+    """Runs the flow up to the redirect back to the client. pick: the provider button to press (several providers). Returns (status, headers, body, verifier)."""
     b = browser or Browser()
     v = secrets.token_urlsafe(48)
     ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
@@ -168,14 +169,14 @@ def authorize(client, redirect=CLAUDE, scope="brain", browser=None):
         return st, hd, raw, v
     b.handle, b.q = html.unescape(re.search(r'name="handle" value="([^"]+)"', raw)[1]), q
     b.consent = raw
-    r = b.follow(*b.go("POST", "/authorize?" + q, {"handle": b.handle, "do": "yes"}))
+    r = b.follow(*b.go("POST", "/authorize?" + q, {"handle": b.handle, **({"p": pick} if pick else {"do": "yes"})}))
     return (*r, v)
 
 
-def token(mail, client=None, redirect=CLAUDE, scope="brain", sub=None, **claims):
-    who(mail, sub, **claims)
+def token(mail, client=None, redirect=CLAUDE, scope="brain", sub=None, pick=None, to=None, **claims):
+    who(mail, sub, to, **claims)
     client = client or register(redirect)
-    st, hd, raw, v = authorize(client, redirect, scope)
+    st, hd, raw, v = authorize(client, redirect, scope, pick=pick)
     assert st == 302, (st, re.sub("<[^>]+>", " ", raw)[-200:])
     code = urllib.parse.parse_qs(urllib.parse.urlparse(hd["Location"]).query)["code"][0]
     st, raw = http("POST", "/oauth/token", None, urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "client_id": client,
@@ -1458,6 +1459,246 @@ def test_secret_guard_in_dashboard_and_cli():
     assert http("PUT", "/mcp/cli/hooks", t, {"key": "x", "body": "x", "purpose": SECRETISH[0]})[0] == 400
 
 
+# --- several sign-in providers ----------------------------------------------
+# The main Worker uses the old single-provider variables. These tests start extra Workers (one at a time, own state) with OIDC_PROVIDERS and two fake providers.
+
+ALT = {"state": None, "cur": None, "seeded": False, "key": "brain_alt_" + secrets.token_urlsafe(32)}
+
+
+def alt_stop():
+    if ALT["cur"]:
+        kill(ALT["cur"]["proc"])
+        time.sleep(1)
+        os.path.exists(ALT["cur"]["cfg"]) and os.remove(ALT["cur"]["cfg"])
+        ALT["cur"] = None
+
+
+def alt_start(name, vars):
+    alt_stop()
+    if not ALT["state"]:
+        ALT["state"] = tempfile.mkdtemp(prefix="brain-alt-")
+    port = free_port()
+    base, cfg = f"http://127.0.0.1:{port}", os.path.join(ROOT, f"wrangler.test-alt-{os.getpid()}.jsonc")
+    c = strip(os.path.join(ROOT, "wrangler.example.jsonc"))
+    del c["routes"], c["$schema"]
+    c["vars"] = {"PUBLIC_URL": base, "BRAIN_NAME": "Alt brain", "OWNER_NAME": "Olga", "OWNER_EMAILS": f"{OWNER}, {OWNER2}", **vars}
+    for r in c["ratelimits"]:
+        r["simple"]["limit"] = 300
+    c["d1_databases"][0]["database_id"] = "test-brain"
+    json.dump(c, open(cfg, "w"))
+    if not ALT["seeded"]:
+        r = subprocess.run([*WRANGLER, "d1", "migrations", "apply", "brain", "--local", "--persist-to", ALT["state"], "--config", cfg],
+                           cwd=ROOT, capture_output=True, encoding="utf-8", env={**os.environ, "CI": "1"})
+        assert r.returncode == 0, r.stdout[-800:] + r.stderr[-800:]
+    log = open(os.path.join(ALT["state"], f"{name}.log"), "w", encoding="utf-8")
+    proc = subprocess.Popen([*WRANGLER, "dev", "-c", cfg, "--ip", "127.0.0.1", "--port", str(port), "--persist-to", ALT["state"]],
+                            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    ALT["cur"] = {"name": name, "base": base, "cfg": cfg, "proc": proc}
+    for _ in range(120):
+        try:
+            full("GET", base + "/nope")
+            return
+        except OSError:
+            time.sleep(0.5)
+    raise AssertionError("alt Worker did not start: " + open(os.path.join(ALT["state"], f"{name}.log"), encoding="utf-8").read()[-1500:])
+
+
+@contextlib.contextmanager
+def alt(name, **vars):
+    """Runs the block against a Worker with these vars (started on first use, kept until another one is asked for)."""
+    global BASE, STATE, CFG
+    if not ALT["cur"] or ALT["cur"]["name"] != name:
+        alt_start(name, vars)
+    saved = BASE, STATE, CFG
+    BASE, STATE, CFG = ALT["cur"]["base"], ALT["state"], ALT["cur"]["cfg"]
+    try:
+        if not ALT["seeded"]:
+            d1(f"INSERT INTO api_keys (name, key_sha256, purpose) VALUES ('alt', '{hashlib.sha256(ALT['key'].encode()).hexdigest()}', 'knowledge')")
+            ALT["seeded"] = True
+        yield
+    finally:
+        BASE, STATE, CFG = saved
+
+
+ALPHA = {"id": "alpha", "name": "Alpha", "issuer": None, "client_id": "cid-a"}
+BETA = {"id": "beta-id", "name": "Beta", "issuer": None, "client_id": "cid-b", "trust_email": True}
+
+
+def multi():
+    """Alpha (first fake provider, mail must be verified) and Beta (second one, trusted without the claim); ids and secrets as a deployment would set them."""
+    return alt("multi", OIDC_PROVIDERS=[{**ALPHA, "issuer": UP}, {**BETA, "issuer": UP2}], OIDC_SECRET_ALPHA="test-secret", OIDC_SECRET_BETA_ID="secret-b")
+
+
+def dash_login(mail, provider, sub, **claims):
+    """Signs in to the dashboard through a provider. Returns (browser, status, body)."""
+    who(mail, sub, UP2 if provider == "beta-id" else UP, **claims)
+    b = Browser()
+    st, _, raw = b.follow(*b.go("GET", f"/dashboard/login?p={provider}"))
+    return b, st, raw
+
+
+def sign_ins(mail):
+    return sorted(d1(f"SELECT iss, sub FROM sign_ins WHERE mail='{mail}'"), key=lambda r: r["iss"])
+
+
+@test
+def test_old_single_provider_vars_still_work():
+    st, hd, _ = Browser().go("GET", "/dashboard/login")
+    assert st == 303 and hd["Location"].startswith(UP + "/auth"), "one provider: straight to it"
+    assert Browser().go("GET", "/dashboard/login?p=nope")[0] == 400
+    assert Browser().go("GET", "/dashboard/login?p=default")[0] == 303
+    b = Browser()
+    who(OWNER)
+    assert authorize(register(), browser=b)[0] == 302
+    assert 'name="do" value="yes"' in b.consent and 'name="p"' not in b.consent
+    assert {r["iss"] for r in d1(f"SELECT iss FROM sign_ins WHERE mail='{OWNER}'")} == {UP}
+
+
+@test
+def test_sign_ins_migration_keeps_existing_rows():
+    import sqlite3
+    m = os.path.join(ROOT, "migrations")
+    old = re.search(r"CREATE TABLE sign_ins \(.*?\);", open(os.path.join(m, "0003_multi_user.sql"), encoding="utf-8").read(), re.S)[0]
+    db = sqlite3.connect(":memory:")
+    db.execute(old)
+    db.execute("INSERT INTO sign_ins (mail, iss, sub, at) VALUES ('a@x', 'https://i', 's1', '2026-01-01 00:00:00')")
+    db.executescript(open(os.path.join(m, "0004_sign_ins_per_provider.sql"), encoding="utf-8").read())
+    assert db.execute("SELECT mail, iss, sub, at FROM sign_ins").fetchall() == [("a@x", "https://i", "s1", "2026-01-01 00:00:00")]
+    db.execute("INSERT INTO sign_ins (mail, iss, sub) VALUES ('a@x', 'https://other', 's2')")
+    try:
+        db.execute("INSERT INTO sign_ins (mail, iss, sub) VALUES ('a@x', 'https://i', 's3')")
+        raise AssertionError("one row per mail and issuer")
+    except sqlite3.IntegrityError:
+        pass
+
+
+@test
+def test_two_providers_show_the_chooser_in_both_flows():
+    with multi():
+        st, hd, raw = full("GET", "/dashboard/login")
+        assert st == 200 and "Location" not in hd and "<script" not in raw
+        assert 'name="p" value="alpha"' in raw and 'name="p" value="beta-id"' in raw and "Alpha" in raw and "Beta" in raw
+        assert full("GET", "/dashboard/login?p=nope")[0] == 400
+        b = Browser()
+        who(OWNER)
+        assert authorize(register(), browser=b)[0] == 400, "no provider chosen"
+        assert 'name="p" value="alpha"' in b.consent and 'name="p" value="beta-id"' in b.consent and 'value="yes"' not in b.consent
+        assert authorize(register(), pick="nope")[0] == 400
+
+
+@test
+def test_each_provider_binds_on_first_sign_in_and_the_people_page_names_them():
+    with multi():
+        assert dash_login(OWNER, "alpha", "a-1")[1] == 200
+        b, st, _ = dash_login(OWNER, "beta-id", "b-1")
+        assert st == 200
+        assert sign_ins(OWNER) == sorted([{"iss": UP, "sub": "a-1"}, {"iss": UP2, "sub": "b-1"}], key=lambda r: r["iss"])
+        assert dash_login(OWNER, "alpha", "a-1")[1] == 200 and dash_login(OWNER, "beta-id", "b-1")[1] == 200
+        _, st, raw = dash_login(OWNER, "alpha", "a-2")
+        assert st == 403 and "different identity" in raw, "same provider, other sub"
+        assert dash_login(OWNER, "beta-id", "b-1")[1] == 200, "the other provider is not affected"
+        st, _, text = b.api("GET", "people", raw=True)
+        owner = next(p for p in json.loads(text)["people"] if p["role"] == "owner")
+        assert st == 200 and owner["signed_in_with"] == ["Alpha", "Beta"], owner
+        assert "a-1" not in text and "b-1" not in text, "never the sub"
+
+
+@test
+def test_mcp_authorize_with_two_providers_ends_in_a_token():
+    with multi():
+        for prov, to in (("alpha", UP), ("beta-id", UP2)):
+            assert ok("overview", token(OWNER2, pick=prov, to=to, sub="m-" + prov)["access_token"])["role"] == "owner"
+        assert len(sign_ins(OWNER2)) == 2
+
+
+@test
+def test_trust_email_is_set_per_provider():
+    with multi():
+        _, st, raw = dash_login(OWNER, "alpha", "a-1", email_verified="omit")
+        assert st == 403 and "not verified" in raw
+        assert dash_login(OWNER, "beta-id", "b-1", email_verified="omit")[1] == 200
+
+
+@test
+def test_a_token_of_another_provider_is_refused():
+    with multi():
+        before = d1("SELECT COUNT(*) n FROM sign_ins")[0]["n"]
+        for claims in ({"iss": UP2}, {"aud": "cid-b"}):
+            _, st, raw = dash_login(OWNER, "alpha", "a-1", **claims)
+            assert st == 403 and "could not be verified" in raw, (claims, st, raw[-200:])
+            who(OWNER, "a-1", None, **claims)
+            st, _, raw, _ = authorize(register(), pick="alpha")
+            assert st == 403 and "could not be verified" in raw, (claims, st)
+        assert d1("SELECT COUNT(*) n FROM sign_ins")[0]["n"] == before
+        who(OWNER, "a-1")
+        who(OWNER, "b-1", UP2)
+        # a code that Beta issued, sent into a flow that was started for Alpha
+        b = Browser()
+        st, hd, _ = b.go("GET", "/dashboard/login?p=alpha")
+        st, hd, _ = b.go("GET", UP2 + "/auth?" + urllib.parse.urlparse(hd["Location"]).query)
+        st, hd, raw = b.go("GET", hd["Location"])
+        assert st == 403 and "did not accept" in raw, (st, raw[-200:])
+        # the provider in the login cookie cannot be swapped for another
+        b = Browser()
+        st, hd, _ = b.go("GET", "/dashboard/login?p=alpha")
+        st, hd, _ = b.go("GET", hd["Location"])
+        b.jar["__Host-brain-login"] = b.jar["__Host-brain-login"].rsplit(".", 1)[0] + ".beta-id"
+        assert b.go("GET", hd["Location"])[0] == 403
+        # a provider named in the callback query is ignored
+        b = Browser()
+        st, hd, _ = b.go("GET", "/dashboard/login?p=alpha")
+        st, hd, _ = b.go("GET", hd["Location"])
+        st, hd, _ = b.go("GET", hd["Location"] + "&p=beta-id&provider=beta-id")
+        assert st == 303 and hd["Location"] == "/dashboard"
+
+
+@test
+def test_reset_sign_in_clears_every_provider():
+    with multi():
+        o = token(OWNER, pick="alpha", sub="a-1")["access_token"]
+        mia = "mia@example.com"
+        confirm("person_invite", o, mail=mia, name="mia")
+        for prov in ("alpha", "beta-id"):
+            assert dash_login(mia, prov, "x-" + prov)[1] == 200
+        assert len(sign_ins(mia)) == 2
+        confirm("person_reset_sign_in", o, mail=mia)
+        assert sign_ins(mia) == []
+        assert dash_login(mia, "alpha", "other")[1] == 200
+
+
+@test
+def test_a_provider_that_left_the_config_cannot_sign_anyone_in():
+    with multi():
+        who(OWNER, "b-1", UP2)
+        b = Browser()
+        st, hd, _ = b.go("GET", "/dashboard/login?p=beta-id")
+        st, hd, _ = b.go("GET", hd["Location"])
+        cb = urllib.parse.urlparse(hd["Location"])
+        rows = len(sign_ins(OWNER))
+    with alt("alpha-only", OIDC_PROVIDERS=json.dumps([{**ALPHA, "issuer": UP}]), OIDC_SECRET_ALPHA="test-secret"):
+        st, _, raw = b.go("GET", f"{BASE}{cb.path}?{cb.query}")
+        assert st == 403 and "not available any more" in raw, (st, raw[-200:])
+        assert full("GET", "/dashboard/login?p=beta-id")[0] == 400
+        assert len(sign_ins(OWNER)) == rows, "its rows stay"
+        b, st, _ = dash_login(OWNER, "alpha", "a-1")
+        assert st == 200
+        st, _, text = b.api("GET", "people", raw=True)
+        assert [p["signed_in_with"] for p in json.loads(text)["people"] if p["role"] == "owner"] == [["Alpha"]]
+
+
+@test
+def test_invalid_sign_in_config_gives_a_generic_page_and_breaks_nothing_else():
+    good = {**ALPHA, "issuer": UP}
+    for text, v in (("not valid JSON", {"OIDC_PROVIDERS": "[{oops", "OIDC_SECRET_ALPHA": "s3cret-value"}),
+                    ("share the same id", {"OIDC_PROVIDERS": [good, {**good, "issuer": UP2}], "OIDC_SECRET_ALPHA": "s3cret-value"}),
+                    ("OIDC_SECRET_ALPHA is not set", {"OIDC_PROVIDERS": [good]})):
+        with alt("bad-" + text.split()[-1], **v):
+            for path in ("/dashboard/login", "/authorize"):
+                st, _, raw = full("GET", path)
+                assert st == 500 and "not set up correctly" in raw and text not in raw and "s3cret-value" not in raw, (path, st, raw[-300:])
+            assert rpc("tools/list", key=ALT["key"])[0] == 200, "keys keep working"
+
+
 @test  # keep last: exhausts the limiter
 def test_rate_limits():
     def hits(status, f):  # the window may roll over once in between
@@ -1501,12 +1742,12 @@ def placeholder_web():
 
 
 def setup_local():
-    global KEY, RULES, EXPORT, REVOKED, BASE, STATE, UP, CFG, CFG2
+    global KEY, RULES, EXPORT, REVOKED, BASE, STATE, UP, UP2, CFG, CFG2
     placeholder_web()
     STATE = tempfile.mkdtemp(prefix="brain-test-")
     KEY, RULES, EXPORT, REVOKED = ("brain_" + secrets.token_urlsafe(32) for _ in range(4))
-    port, up_port = free_port(), free_port()
-    BASE, UP = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{up_port}"
+    port, up_port, up2_port = free_port(), free_port(), free_port()
+    BASE, UP, UP2 = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{up_port}", f"http://127.0.0.1:{up2_port}"
     SEC = os.path.join(os.path.dirname(ROOT), "secrets")
     c = strip(os.path.join(ROOT, "wrangler.example.jsonc"))
     del c["routes"], c["$schema"]
@@ -1529,7 +1770,8 @@ def setup_local():
     d1("; ".join(f"INSERT INTO api_keys (name, key_sha256, purpose, revoked_at) VALUES ('{n}', '{h(k)}', '{p}', {r})" for n, k, p, r in (
         ("knowledge", KEY, "knowledge", "NULL"), ("rules", RULES, "rules-read", "NULL"), ("export", EXPORT, "export", "NULL"),
         ("revoked", REVOKED, "knowledge", "datetime('now')"))))
-    procs = [subprocess.Popen(["node", os.path.join(ROOT, "tests", "fake_upstream.mjs"), str(up_port)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)]
+    procs = [subprocess.Popen(["node", os.path.join(ROOT, "tests", "fake_upstream.mjs"), str(up_port)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL),
+             subprocess.Popen(["node", os.path.join(ROOT, "tests", "fake_upstream.mjs"), str(up2_port), "secret-b"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)]
     log = open(os.path.join(STATE, "dev.log"), "w", encoding="utf-8")
     procs.append(subprocess.Popen([*WRANGLER, "dev", "-c", CFG, "-c", CFG2, "--ip", "127.0.0.1", "--port", str(port), "--persist-to", STATE, "--test-scheduled"],
                                   cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log))
@@ -1537,6 +1779,7 @@ def setup_local():
         try:
             http("GET", "/nope")
             up(identity={})
+            up(UP2, identity={})
             return procs
         except OSError:
             time.sleep(0.5)
@@ -1549,6 +1792,7 @@ def setup_local():
 def teardown(procs):
     for p in procs:
         kill(p)
+    alt_stop()
     if STATE:
         time.sleep(1)
         if os.environ.get("KEEP"):
@@ -1558,6 +1802,8 @@ def teardown(procs):
         for f in (CFG, CFG2):
             if f and os.path.exists(f):
                 os.remove(f)
+        if ALT["state"]:
+            shutil.rmtree(ALT["state"], ignore_errors=True)
 
 
 def main():

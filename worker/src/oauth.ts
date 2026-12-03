@@ -5,7 +5,7 @@ import { cliApi } from "./cli";
 import { dashboard } from "./dashboard";
 import type { Env } from "./env";
 import { html, page } from "./html";
-import { authorizeUrl, finish, newUpstream, type Upstream } from "./oidc";
+import { authorizeUrl, finish, newUpstream, providers, SignInConfigError, type Upstream } from "./oidc";
 import { createServer } from "./tools";
 
 type OAuthEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
@@ -59,26 +59,28 @@ const pages = {
         if (!(await env.SIGNIN_LIMIT.limit({ key: ipOf(req) })).success) return tooMany();
       }
       if (url.pathname === "/authorize" && req.method === "GET") {
-        const r = await oauth.parseAuthRequest(req), d = await oauth.describeConsent(r), c = await oauth.beginConsent(r);
+        const ps = providers(env), r = await oauth.parseAuthRequest(req), d = await oauth.describeConsent(r), c = await oauth.beginConsent(r);
         const cli = r.clientId === (await cliClientId(env));
         return page("Connect", html`<h1>Connect to ${env.BRAIN_NAME}?</h1>
 <p><b>${d.clientName}</b>${d.clientDomain ? html` from <b>${d.clientDomain}</b>` : ""} wants to ${cli ? "use the shared secrets you were granted on this device" : "read and write what you may see in this brain"}.</p>
 <dl><dt>It sends you back to</dt><dd><code>${d.redirectHost}</code>${d.redirectIsLoopback ? " (a program on this device)" : ""}</dd></dl>
 <p class="muted">Only continue if you started this yourself just now.</p>
 <form method="post" action="${url.pathname + url.search}"><input type="hidden" name="handle" value="${c.handle}">
-<button name="do" value="yes">Connect</button> <button name="do" value="no" class="quiet">Cancel</button></form>`, { headers: c.headers, formTargets: true });
+${ps.length === 1 ? html`<button name="do" value="yes">Connect</button>` : ps.map((x) => html`<button name="p" value="${x.id}">Connect with ${x.name}</button> `)}<button name="do" value="no" class="quiet">Cancel</button></form>`, { headers: c.headers, formTargets: true });
       }
       if (url.pathname === "/authorize" && req.method === "POST") {
         if (req.headers.get("Origin") !== env.PUBLIC_URL) return message(403, "Refused", "This form was not sent from this site.");
-        const form = await req.formData(), handle = String(form.get("handle"));
-        if (form.get("do") !== "yes") {
+        const form = await req.formData(), handle = String(form.get("handle")), ps = providers(env), pid = form.get("p");
+        const chosen = pid === null ? (form.get("do") === "yes" && ps.length === 1 ? ps[0] : null) : ps.find((x) => x.id === pid);
+        if (form.get("do") !== "no" && !chosen) return message(400, "Unknown provider", "Please start connecting again from your Claude app.");
+        if (form.get("do") === "no") {
           const no = await oauth.denyConsent(req, handle);
           return new Response(null, { status: 302, headers: no.headers });
         }
         const ok = await oauth.approveConsent(req, handle);
-        const data = newUpstream();
+        const data = newUpstream(chosen!.id);
         const { state, headers } = await oauth.beginUpstream(ok.request, { data, headers: ok.headers });
-        headers.set("Location", await authorizeUrl(env, `${env.PUBLIC_URL}/callback`, state, data));
+        headers.set("Location", await authorizeUrl(chosen!, `${env.PUBLIC_URL}/callback`, state, data));
         return new Response(null, { status: 302, headers });
       }
       if (url.pathname === "/callback") {
@@ -103,6 +105,11 @@ const pages = {
       }
       return await dashboard(req, env, ctx);
     } catch (e) {
+      if (e instanceof SignInConfigError) {
+        // The reason names variables only, but strangers reach this page: details go to the log.
+        console.error("sign-in config", e.message);
+        return message(500, "Sign-in is not set up correctly", "The owner has to fix the sign-in configuration. The Worker's log has the reason.");
+      }
       if (e instanceof AuthorizationError) return message(400, "This page has expired", "Please start connecting again from your Claude app.");
       console.error(e);
       return message(400, "That did not work", "The request was not valid or the sign-in provider is not reachable. Please try again.");

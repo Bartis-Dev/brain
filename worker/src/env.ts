@@ -17,10 +17,13 @@ export interface Env {
   OWNER_NAME: string;
   /** Worker secret. Unset: nobody can sign in as the owner. */
   OWNER_EMAILS?: string;
-  OIDC_ISSUER: string;
-  OIDC_CLIENT_ID: string;
-  OIDC_CLIENT_SECRET: string;
-  /** "1" only for a provider that never issues an unproven mail (Cloudflare Access with mail PIN). */
+  /** The list of sign-in providers, as a JSON value in wrangler.jsonc or as JSON text; each one's secret is the Worker secret OIDC_SECRET_<ID>. See docs/setup.md. */
+  OIDC_PROVIDERS?: string | object[];
+  /** The old single-provider setup, used only while OIDC_PROVIDERS is unset (provider id `default`). */
+  OIDC_ISSUER?: string;
+  OIDC_CLIENT_ID?: string;
+  OIDC_CLIENT_SECRET?: string;
+  /** "1" only for a provider that never issues an unproven mail (Cloudflare Access with mail PIN). Old setup only. */
   OIDC_TRUST_EMAIL?: string;
 }
 

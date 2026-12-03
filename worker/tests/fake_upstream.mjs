@@ -1,8 +1,9 @@
 // Stand-in for the OIDC provider and for Bitwarden, with real signatures and real encryption.
+// node fake_upstream.mjs <port> [client secret]: run it twice for two providers (own issuer, own key).
 import { createServer } from "node:http";
 import { createCipheriv, createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 
-const port = Number(process.argv[2]), base = `http://127.0.0.1:${port}`;
+const port = Number(process.argv[2]), secret = process.argv[3] ?? "test-secret", base = `http://127.0.0.1:${port}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const b64u = (x) => Buffer.from(x).toString("base64url");
 let identity = {}, bw = { up: true, secrets: [] };
@@ -37,7 +38,7 @@ createServer(async (req, res) => {
   if (p === "/token") {
     const f = new URLSearchParams(body), c = codes.get(f.get("code"));
     codes.delete(f.get("code"));
-    if (!c || f.get("client_secret") !== "test-secret" || f.get("redirect_uri") !== c.redirect_uri
+    if (!c || f.get("client_secret") !== secret || f.get("redirect_uri") !== c.redirect_uri
       || createHash("sha256").update(f.get("code_verifier")).digest("base64url") !== c.code_challenge) return json({ error: "invalid_grant" }, 400);
     const now = Math.floor(Date.now() / 1000);
     const claims = { iss: base, aud: c.client_id, iat: now, exp: now + 300, nonce: c.nonce, email_verified: true, ...c.identity };

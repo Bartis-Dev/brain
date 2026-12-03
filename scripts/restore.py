@@ -62,7 +62,7 @@ def insert(table, row, pk):
     return out
 
 
-PK = {"users": ["id"], "user_mails": ["mail"], "sign_ins": ["mail"], "projects": ["slug"], "user_projects": ["user_id", "project"],
+PK = {"users": ["id"], "user_mails": ["mail"], "sign_ins": ["mail", "iss"], "projects": ["slug"], "user_projects": ["user_id", "project"],
       "rules": ["key"], "hooks": ["key"], "secret_index": ["key"], "work_state": ["project"], "purges": ["entity", "entity_key"],
       "links": ["secret_id"], "grants": ["user_id", "secret_id"]}
 

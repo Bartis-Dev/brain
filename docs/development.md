@@ -4,8 +4,8 @@
 cd worker && npm ci && cp wrangler.example.jsonc wrangler.check.jsonc
 npx wrangler types worker-configuration.d.ts --config wrangler.check.jsonc --include-env=false && rm wrangler.check.jsonc
 npx tsc -p . && (cd ../secrets && ../worker/node_modules/.bin/tsc -p .)
-python -I tests/test_brain.py            # about 2 minutes: both Workers, D1, KV, R2, a fake OIDC provider and a fake Bitwarden
-python -I tests/test_brain.py test_name  # single tests; TRUST=1 runs with OIDC_TRUST_EMAIL on; KEEP=1 keeps the state
+python -I tests/test_brain.py            # about 2 minutes: both Workers, D1, KV, R2, two fake OIDC providers and a fake Bitwarden; the sign-in tests start extra Workers with `OIDC_PROVIDERS`
+python -I tests/test_brain.py test_name  # single tests; TRUST=1 runs the main Worker with OIDC_TRUST_EMAIL on; KEEP=1 keeps the state
 python -I tests/dev_dashboard.py         # local stack with sample data for the dashboard; prints the URL and an owner cookie, Ctrl+C stops it
 cd ../web && npm ci && npm run build    # the dashboard app into web/dist/dashboard; run it before every wrangler deploy
 npm run typecheck                        # tsc -b; npm run dev starts Vite on its own (no API, use the built app through the Worker)
@@ -16,7 +16,7 @@ cd ../scripts && python test_restore.py
 | File | Responsibility |
 |---|---|
 | `index.ts` | keys, files, rate limits, cron; everything else goes to the OAuth library |
-| `oauth.ts`, `oidc.ts` | sign-in, consent, who gets which scope |
+| `oauth.ts`, `oidc.ts` | sign-in, consent, who gets which scope; `oidc.ts` reads `OIDC_PROVIDERS` (or the old single-provider vars), talks to each provider and pins `(mail, issuer, sub)` in `sign_ins` |
 | `auth.ts` | who is calling and what they may do |
 | `people.ts`, `confirm.ts` | changes to people and grants, two-step confirmation |
 | `entries.ts` | saving with versions, delete, restore, purge, revert, move |

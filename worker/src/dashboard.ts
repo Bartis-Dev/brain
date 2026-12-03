@@ -5,7 +5,7 @@ import { type Env, KINDS, type Kind, publicText, randomToken, sha256Hex, ToolErr
 import { downloadLink } from "./files";
 import { looksSecret } from "./guard";
 import { html, page } from "./html";
-import { authorizeUrl, finish, newUpstream } from "./oidc";
+import { authorizeUrl, finish, newUpstream, providers, signedInWith } from "./oidc";
 import * as people from "./people";
 import { addTodo, search, setTodo, workProjects } from "./queries";
 
@@ -55,13 +55,16 @@ async function login(req: Request, env: Env, url: URL): Promise<Response> {
   if (await limited(env, `sign-in:${ipOf(req)}`)) return tooMany();
   const redirect = `${env.PUBLIC_URL}/dashboard/callback`;
   if (url.pathname === "/dashboard/login") {
-    const u = newUpstream(), state = randomToken();
-    return go(await authorizeUrl(env, redirect, state, u), [setCookie(LOGIN, `${state}.${u.nonce}.${u.verifier}`, 600)]);
+    const ps = providers(env), id = url.searchParams.get("p"), p = id === null ? (ps.length === 1 ? ps[0] : null) : ps.find((x) => x.id === id);
+    if (id !== null && !p) return page("Unknown provider", html`<h1>Unknown sign-in provider</h1><p><a href="/dashboard/login">Choose again</a>.</p>`, { status: 400 });
+    if (!p) return page("Sign in", html`<h1>Sign in to ${env.BRAIN_NAME}</h1><form method="get" action="/dashboard/login">${ps.map((x) => html`<p><button name="p" value="${x.id}">Sign in with ${x.name}</button></p>`)}</form>`);
+    const u = newUpstream(p.id), state = randomToken();
+    return go(await authorizeUrl(p, redirect, state, u), [setCookie(LOGIN, `${state}.${u.nonce}.${u.verifier}.${p.id}`, 600)]);
   }
-  const [state, nonce, verifier] = (cookie(req, LOGIN) ?? "").split(".");
+  const [state, nonce, verifier, provider] = (cookie(req, LOGIN) ?? "").split(".");
   const clear = setCookie(LOGIN, "", 0), code = url.searchParams.get("code");
-  if (!state || url.searchParams.get("state") !== state || !code) return page("Sign-in failed", html`<h1>Sign-in failed</h1><p>Please <a href="/dashboard/login">sign in again</a>.</p>`, { status: 400, headers: new Headers({ "Set-Cookie": clear }) });
-  const s = await finish(env, redirect, code, { nonce, verifier });
+  if (!state || !provider || url.searchParams.get("state") !== state || !code) return page("Sign-in failed", html`<h1>Sign-in failed</h1><p>Please <a href="/dashboard/login">sign in again</a>.</p>`, { status: 400, headers: new Headers({ "Set-Cookie": clear }) });
+  const s = await finish(env, redirect, code, { nonce, verifier, provider });
   if ("refused" in s) return page("Not signed in", html`<h1>Not signed in</h1><p>${s.refused}</p>`, { status: 403, headers: new Headers({ "Set-Cookie": clear }) });
   const token = randomToken();
   await env.DB.prepare("INSERT INTO web_sessions (token_sha256, mail, expires_at) VALUES (?, ?, datetime('now', '+12 hours'))").bind(await sha256Hex(token), s.caller.mail).run();
@@ -278,9 +281,9 @@ async function get(env: Env, c: Caller, path: string, url: URL): Promise<unknown
 
   if (path === "people") {
     manager(c);
-    const ps = await people.listPeople(env);
+    const ps = await people.listPeople(env), via = await signedInWith(env);
     return {
-      people: ps.map((p) => ({ ...p, editable: p.role !== "owner" && !(p.role === "admin" && c.role !== "owner") })),
+      people: ps.map((p) => ({ ...p, signed_in_with: [...new Set(p.mails.flatMap((m) => via.get(m) ?? []))], editable: p.role !== "owner" && !(p.role === "admin" && c.role !== "owner") })),
       locked: c.role === "owner" ? await people.lockedPeople(env) : [],
       projects: await all("SELECT slug, name FROM projects ORDER BY name"),
       roles: c.role === "owner" ? ["member", "admin"] : ["member"], connect: `${env.PUBLIC_URL}/mcp`,

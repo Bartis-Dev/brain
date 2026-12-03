@@ -10,7 +10,7 @@ import { api } from "../api";
 import { Callout, Confirm, Empty, errorText, Load, PageTop, send, Tag, useApi, useShell } from "../ui";
 
 type Access = "read" | "write";
-interface Person { id: number; name: string; role: "owner" | "admin" | "member"; mails: string[]; projects: { project: string; access: Access }[]; editable: boolean }
+interface Person { id: number; name: string; role: "owner" | "admin" | "member"; mails: string[]; signed_in_with: string[]; projects: { project: string; access: Access }[]; editable: boolean }
 interface PeopleView { people: Person[]; locked: { id: number; name: string; role: string; mails: string }[]; projects: { slug: string; name: string }[]; roles: string[]; connect: string }
 interface Result { summary: string; warning?: string; rotate_these_secrets: string[] }
 
@@ -116,6 +116,7 @@ export function People() {
                   <div className="pmain">
                     <div className="pname"><b>{p.name}</b><Tag kind={p.role === "member" ? "" : "acc"}>{p.role}</Tag></div>
                     <div className="mut">{p.mails.join(", ")}</div>
+                    {p.signed_in_with.length > 0 && <div className="stats"><span className="mut">Signed in with</span>{p.signed_in_with.map((n) => <Tag key={n}>{n}</Tag>)}</div>}
                     <div className="stats">
                       {p.role !== "member" ? <Tag>every project</Tag>
                         : p.projects.length === 0 ? <span className="mut">No project access</span>

@@ -14,9 +14,9 @@
     "PUBLIC_URL": "https://brain.example.com",
     "BRAIN_NAME": "Example brain",
     "OWNER_NAME": "Your name",
-    "OIDC_ISSUER": "https://YOUR-TEAM.cloudflareaccess.com/cdn-cgi/access/sso/oidc/CLIENT_ID",
-    "OIDC_CLIENT_ID": "CLIENT_ID",
-    "OIDC_TRUST_EMAIL": "0"
+    // Sign-in providers, in the order of the chooser. Each one's secret: npx wrangler secret put OIDC_SECRET_<ID> (id upper-cased, - becomes _).
+    // Old setups with OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET keep working while this is unset. See docs/setup.md.
+    "OIDC_PROVIDERS": [{ "id": "tessera", "name": "Tessera", "issuer": "https://id.example.com", "client_id": "CLIENT_ID" }]
   },
   "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 60, "period": 60 } },
     { "name": "SIGNIN_LIMIT", "namespace_id": "7302", "simple": { "limit": 10, "period": 60 } }],

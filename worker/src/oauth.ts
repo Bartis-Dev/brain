@@ -32,18 +32,6 @@ export const mcp = (req: Request, env: Env, c: Caller) => req.method === "GET"
   ? Promise.resolve(new Response("method not allowed", { status: 405, headers: { Allow: "POST" } }))
   : createMcpHandler(() => createServer(env, c)).fetch(req);
 
-// A fresh isolate spends ~20 ms of CPU initialising the MCP SDK and zod on its first request, which alone breaks the
-// Free plan's 10 ms per request. Running one request at load time moves that into startup, which has its own 1 s limit.
-// It touches no binding; if the runtime refuses anything here, the error is ignored and requests just stay slower.
-try {
-  const warm = { BRAIN_NAME: "", OWNER_NAME: "", PUBLIC_URL: "https://warm.invalid" } as Env;
-  const who: Caller = { userId: 1, name: "", role: "owner", mail: "", projects: new Map() };
-  void mcp(new Request("https://warm.invalid/mcp", {
-    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
-  }), warm, who).then((r) => r.text()).catch(() => undefined);
-} catch { /* see above */ }
-
 const api = {
   async fetch(req: Request, env: OAuthEnv, ctx: ExecutionContext & { props: Props; auth?: { scope: string[]; clientId: string } }): Promise<Response> {
     const path = new URL(req.url).pathname;

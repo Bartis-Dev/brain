@@ -25,7 +25,7 @@ brain signs people in through any OpenID Connect provider, and several at once. 
 
 ## What it costs
 
-Measured on a real deployment (December 2026): Tessera ID stays well inside the Workers Free plan (median 0.4 ms, p99 under 7 ms of the 10 ms CPU per request). brain uses more: a warm request takes a few milliseconds, but the first request in a fresh Worker instance takes 20 to 30 ms, and the nightly backup writes the whole database at once. Plan on **Workers Paid (5 USD a month)** for brain; D1, R2 and KV usage of a personal brain stays inside their free allowances.
+Measured on a real deployment (December 2026): Tessera ID stays well inside the Workers Free plan (median 0.4 ms, p99 under 7 ms of the 10 ms CPU per request). brain uses more: a warm request takes a few milliseconds, but the first request in a fresh Worker instance takes 20 to 30 ms, and the nightly backup writes the whole database at once. brain therefore **needs Workers Paid (5 USD a month)**; D1, R2 and KV usage of a personal brain stays inside their free allowances.
 
 - **Yours.** One deployment is one brain. No SaaS, no shared server.
 - **Share single projects.** Invite people by mail; they see only the projects you assign, read or write.

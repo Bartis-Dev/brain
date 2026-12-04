@@ -1,6 +1,6 @@
 # Set up your own brain
 
-You need a Cloudflare account with a domain, Node.js, Python 3 and, for the CLI, Go. Claude can do every step except the ones marked **you**.
+You need a Cloudflare account with a domain and the **Workers Paid** plan (5 USD a month; on the Free plan's 10 ms CPU per request, MCP calls from fresh Worker instances and the nightly backup get cut off), Node.js, Python 3 and, for the CLI, Go. Claude can do every step except the ones marked **you**.
 
 ## 1. Resources
 

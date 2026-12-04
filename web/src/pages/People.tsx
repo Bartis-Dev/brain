@@ -153,7 +153,7 @@ export function People() {
               {asking?.name} is signed out everywhere and has to sign in again.
             </Confirm>
             <Confirm open={asking?.what === "drop" && asking.open} onClose={() => setAsking((a) => a && { ...a, open: false })} title={`Remove ${asking?.name} for good?`} label="Remove"
-              action={async () => { await api.post("drop-person", { id: asking!.id }); toast.success("Removed"); q.reload(); }}>
+              action={async () => { const r = await api.post<Omit<Result, "summary">>("drop-person", { id: asking!.id }); show("Removed", { summary: `${asking!.name} is removed for good.`, ...r }); }}>
               {asking?.name} stays locked out and loses all project access.
             </Confirm>
           </>

@@ -1195,6 +1195,22 @@ def test_person_set_reports_a_failed_revoke():
 
 
 @test
+def test_dropping_a_locked_person_reports_a_failed_revoke():
+    link_all()
+    member("rhea", ps="read")
+    confirm("secret_grant", mail="rhea@example.com", project="ps", names=["db-password"])
+    i = int(d1("SELECT id FROM users WHERE name='rhea'")[0]["id"])
+    d1(f"UPDATE users SET removed_at = datetime('now') WHERE id={i}")
+    d1("ALTER TABLE log RENAME TO log_x", "brain-secrets")
+    try:
+        st, _, out = web(OWNER).api("POST", "drop-person", {"id": i})
+    finally:
+        d1("ALTER TABLE log_x RENAME TO log", "brain-secrets")
+    assert st == 200 and "could not be revoked" in out["warning"] and out["rotate_these_secrets"] == [], (st, out)
+    assert i not in [p["id"] for p in web(OWNER).api("GET", "people")[2]["locked"]]
+
+
+@test
 def test_person_names_are_capped_on_every_path():
     b = web(OWNER)
     long = "n" * 101

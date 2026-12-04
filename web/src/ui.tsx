@@ -79,7 +79,7 @@ export function StatusTag({ status }: { status: string }) {
 }
 
 /** Optimistic todo changes: the list updates at once and goes back if the server says no. */
-export function useTodoChange<T extends Todo>(list: T[] | undefined, setList: (l: T[]) => void, keep: (t: T) => boolean = () => true) {
+export function useTodoChange<T extends Todo>(list: T[] | undefined, setList: (l: T[]) => void, keep: (t: T) => boolean = () => true, reload?: () => void) {
   const latest = useRef(list);
   latest.current = list;
   return async (id: number, patch: { status?: Todo["status"]; text?: string }) => {
@@ -91,12 +91,13 @@ export function useTodoChange<T extends Todo>(list: T[] | undefined, setList: (l
     try {
       await api.post(`todos/${id}`, patch);
     } catch (e) {
-      // Put back only this todo: other changes may be in flight and the server applied them.
-      const old = before.find((t) => t.id === id)!;
-      const cur = latest.current ?? [];
-      const back = cur.some((t) => t.id === id) ? cur.map((t) => (t.id === id ? old : t)) : [...cur.slice(0, before.indexOf(old)), old, ...cur.slice(before.indexOf(old))];
-      latest.current = back;
-      setList(back);
+      // The server's state is the truth: other changes may be in flight and the view may have changed meanwhile.
+      if (reload) reload();
+      else {
+        const old = before.find((t) => t.id === id)!;
+        const cur = latest.current ?? [];
+        if (cur.some((t) => t.id === id)) { latest.current = cur.map((t) => (t.id === id ? old : t)); setList(latest.current); }
+      }
       toast.error("Could not change the todo", { description: errorText(e) });
     }
   };

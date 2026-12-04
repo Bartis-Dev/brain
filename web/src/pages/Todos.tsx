@@ -19,11 +19,12 @@ export function Todos() {
   const projects = (list.data?.projects ?? []).filter((p) => p.status !== "archived")
     .sort((a, b) => (b.work_updated_at ?? "").localeCompare(a.work_updated_at ?? "") || a.name.localeCompare(b.name));
   const canNone = me.role !== "member";
-  const project = params.get("project") ?? projects[0]?.slug ?? (canNone ? NONE : "");
+  // "No project" only once the list has loaded and is empty; earlier it would be written into the URL and stick.
+  const project = params.get("project") ?? projects[0]?.slug ?? (list.data && canNone ? NONE : "");
   useEffect(() => { if (!params.get("project") && project) set("project", project); }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const q = useApi<TodosView>(project ? `todos?status=${status}&project=${encodeURIComponent(project)}` : null);
-  const change = useTodoChange<Todo>(q.data?.todos, (todos) => q.setData((d) => d && { ...d, todos }), (t) => t.status === status);
+  const change = useTodoChange<Todo>(q.data?.todos, (todos) => q.setData((d) => d && { ...d, todos }), (t) => t.status === status, q.reload);
   // The counts in the project list follow each change.
   const onChange: typeof change = async (id, patch) => { await change(id, patch); list.reload(); };
   const writable = project === NONE ? canNone : !!q.data?.projects.find((p) => p.slug === project)?.writable;

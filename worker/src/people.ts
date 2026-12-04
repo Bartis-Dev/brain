@@ -146,7 +146,7 @@ export const lockedPeople = async (env: Env) =>
   (await env.DB.prepare("SELECT u.id, u.name, u.role, group_concat(m.mail, ', ') AS mails FROM users u JOIN user_mails m ON m.user_id = u.id WHERE u.removed_at IS NOT NULL GROUP BY u.id")
     .all<{ id: number; name: string; role: Role; mails: string }>()).results;
 
-export async function settleLocked(env: Env, by: Caller, id: number, back: boolean): Promise<void> {
+export async function settleLocked(env: Env, by: Caller, id: number, back: boolean): Promise<{ rotate_these_secrets: string[]; warning?: string }> {
   if (by.role !== "owner") throw new ToolError("Only the owner decides this.");
   const p = (await lockedPeople(env)).find((x) => x.id === id);
   if (!p) throw new ToolError("No such person.");
@@ -154,7 +154,10 @@ export async function settleLocked(env: Env, by: Caller, id: number, back: boole
     ? [env.DB.prepare("UPDATE users SET removed_at = NULL WHERE id = ?").bind(id), audit(env, by, "let back in", p.mails)]
     : [env.DB.prepare("DELETE FROM user_projects WHERE user_id = ?").bind(id), env.DB.prepare("DELETE FROM sign_ins WHERE mail IN (SELECT mail FROM user_mails WHERE user_id = ?)").bind(id),
       env.DB.prepare("DELETE FROM user_mails WHERE user_id = ?").bind(id), audit(env, by, "remove person", p.mails)]);
-  if (!back && env.SECRETS) await env.SECRETS.revoke(id, null, by.userId);
+  if (back || !env.SECRETS) return { rotate_these_secrets: [] };
+  // The person is already gone; a failure here must not read as "nothing happened", as in removePerson.
+  const fetched = await env.SECRETS.revoke(id, null, by.userId).catch((e) => (console.error("revoke", e), null));
+  return { rotate_these_secrets: fetched ?? [], ...(fetched ? {} : { warning: "The person is removed, but their secret grants could not be revoked. Revoke them on the Secrets page and check the access log." }) };
 }
 
 const secrets = (env: Env) => {

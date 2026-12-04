@@ -18,7 +18,7 @@ export function Project() {
   const [adding, setAdding] = useState(false);
   const q = useApi<ProjectView>(`project/${slug}`);
   const setTodos = (todos: Todo[]) => q.setData((d) => d && { ...d, todos });
-  const change = useTodoChange(q.data?.todos, setTodos);
+  const change = useTodoChange(q.data?.todos, setTodos, undefined, q.reload);
   const name = q.data ? (q.data.project?.name ?? "Without project") : slug;
   return (
     <>

@@ -389,7 +389,7 @@ async function post(req: Request, env: Env, ctx: ExecutionContext, c: Caller, pa
       ctx.waitUntil(scrubDumps(env));
       return json({ ok: true });
     }
-    case "unlock-person": case "drop-person": await people.settleLocked(env, c, id, path === "unlock-person"); return json({ ok: true });
+    case "unlock-person": case "drop-person": return json({ ok: true, ...(await people.settleLocked(env, c, id, path === "unlock-person")) });
     case "revert": await entries.revert(env, c, id); return json({ ok: true });
     case "invite": {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.mail ?? "") || f.mail.length > 200) throw new ToolError("Enter a valid mail address.");

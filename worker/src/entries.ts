@@ -100,7 +100,11 @@ export async function purge(env: Env, kind: Kind, id: number): Promise<void> {
     env.DB.prepare("DELETE FROM history WHERE entity = ? AND entity_key = ?").bind(kind, String(id)),
     env.DB.prepare("INSERT OR REPLACE INTO purges (entity, entity_key) VALUES (?, ?)").bind(kind, String(id)),
   ]);
-  if (file) await env.DB.prepare("DELETE FROM file_links WHERE file_id = ?").bind(id).run();
+  if (file) {
+    // Again after the batch: a nightly copy that passed its row check just before the batch must not outlive the purge.
+    await env.BACKUP.delete(`files/${file.r2_key}`);
+    await env.DB.prepare("DELETE FROM file_links WHERE file_id = ?").bind(id).run();
+  }
 }
 
 export const TEXT_TABLES: Record<string, string> = { projects: "slug", work_state: "project", rules: "key", hooks: "key", secret_index: "key" };

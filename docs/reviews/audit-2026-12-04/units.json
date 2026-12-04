@@ -1,0 +1,14 @@
+[
+  {"id": "B1-mcp-rights", "tier": "standard", "model": "opus", "verifyModel": "opus",
+   "files": ["worker/src/tools.ts", "worker/src/queries.ts", "worker/src/auth.ts", "worker/src/entries.ts", "worker/src/people.ts", "worker/src/confirm.ts", "worker/src/guard.ts", "worker/src/env.ts", "worker/src/texts.ts", "worker/migrations"],
+   "focus": "MCP tools and rights for owner/admin/member, entries with versions, history, trash, purge, revert, move; people changes and two-step confirmation; secret filter."},
+  {"id": "B2-signin-dashboard", "tier": "standard", "model": "opus", "verifyModel": "opus",
+   "files": ["worker/src/oauth.ts", "worker/src/oidc.ts", "worker/src/dashboard.ts", "worker/src/html.ts", "worker/src/index.ts", "worker/src/logo.ts", "docs/security.md", "docs/rights.md"],
+   "focus": "OAuth for Claude apps, OIDC sign-in with several providers, dashboard session/cookie/CSRF and every /dashboard/api endpoint compared with the MCP tool for the same data, CSP and headers, routing, rate limits."},
+  {"id": "B3-secrets-files-backup-cli", "tier": "standard", "model": "opus", "verifyModel": "opus",
+   "files": ["secrets/src", "worker/src/files.ts", "worker/src/backup.ts", "worker/src/cli.ts", "cli", "scripts/restore.py", "docs/secrets.md", "docs/rules.md", "docs/backup.md"],
+   "focus": "Shared secrets and grants end to end (worker, secrets Worker, CLI brain run/allow/login), signed rules push/pull, file links, nightly backup, scrub after purge, export, restore locking people and suspending grants."},
+  {"id": "B4-web", "tier": "standard", "model": "sonnet", "verifyModel": "opus",
+   "files": ["web/src", "web/index.html", "web/vite.config.ts"],
+   "focus": "React dashboard: XSS, hrefs from data, the one-time key display, 401 handling, optimistic updates and rollback, actions sent with the right ids, admin pages hidden and refused for members, a11y and mobile defects that break a task."}
+]

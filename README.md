@@ -1,6 +1,31 @@
-# brain
+<p align="center"><img src="web/src/assets/brain-mark.svg" width="96" alt="brain logo"></p>
+
+<h1 align="center">brain</h1>
+
+<p align="center">A shared memory for you and Claude: projects, decisions, todos and notes, on your own Cloudflare account.<br>No server to run, no hardware to keep alive. Connect it to Claude once and reach your projects from anywhere.</p>
+
+---
 
 One place, on your own Cloudflare account, for everything you and Claude need to remember: projects, decisions, todos, notes, roadmaps, work state, files and your working rules. Reachable from claude.ai, the phone and Claude Code. You connect once and then only chat.
+
+## Why
+
+> I built brain because my projects were scattered over chats, notes and folders, and every new Claude session started from zero. Now each project has one place with its purpose, the current state of work, the next step, todos, a roadmap and the decisions behind it. Claude reads and updates it on its own, and I see the same state in a web dashboard. It runs on Cloudflare, so it does not depend on a server or a PC of mine being up, and I can pick up any project from the browser, the phone or the desktop. *- [Bartis](https://bartis.me)*
+
+## What you get
+
+- **Every project at a glance.** Purpose, repositories, what is being worked on, the next step, todos per project, a roadmap in phases, notes and files. A dashboard in light and dark shows it all; Claude keeps it current.
+- **Claude everywhere.** brain is a remote MCP server. Add it once as a connector in claude.ai (web, desktop, mobile) and with `claude mcp add` in Claude Code; every session can read and write the same projects. With Claude Code's Remote Control you can drive a session on your own machine from the browser or the phone, and it finds the same context there.
+- **Easy to share.** Invite people by mail and give them single projects, read or write. They sign in through your sign-in provider, for example with a passkey in Tessera ID.
+- **Little to maintain.** One Worker, D1, R2 and KV on Cloudflare. No server, no container, no database to patch or back up by hand.
+
+## Works with Tessera ID
+
+brain signs people in through any OpenID Connect provider, and several at once. It pairs well with [Tessera ID](https://github.com/Bartis-Dev/tessera-id), a small passkey-only identity provider in the spirit of Pocket ID that runs on Cloudflare Workers and D1 as well. Together you get passkey sign-in and a shared project memory without a single server of your own. Pocket ID and Cloudflare Access work too; see [docs/setup.md](docs/setup.md).
+
+## What it costs
+
+Measured on a real deployment (December 2026): Tessera ID stays well inside the Workers Free plan (median 0.4 ms, p99 under 7 ms of the 10 ms CPU per request). brain uses more: a warm request takes a few milliseconds, but the first request in a fresh Worker instance takes 20 to 30 ms, and the nightly backup writes the whole database at once. Plan on **Workers Paid (5 USD a month)** for brain; D1, R2 and KV usage of a personal brain stays inside their free allowances.
 
 - **Yours.** One deployment is one brain. No SaaS, no shared server.
 - **Share single projects.** Invite people by mail; they see only the projects you assign, read or write.

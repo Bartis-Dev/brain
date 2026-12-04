@@ -1181,6 +1181,30 @@ def test_secrets_grant_fetch_revoke():
 
 
 @test
+def test_person_set_reports_a_failed_revoke():
+    link_all()
+    member("quirin", ps="read")
+    confirm("secret_grant", mail="quirin@example.com", project="ps", names=["db-password"])
+    d1("ALTER TABLE log RENAME TO log_x", "brain-secrets")  # revoke writes the log, so it now fails
+    try:
+        out = confirm("person_set", mail="quirin@example.com", projects=[])
+    finally:
+        d1("ALTER TABLE log_x RENAME TO log", "brain-secrets")
+    assert out["result"]["changed"] == "quirin@example.com" and "secret_revoke" in out["result"]["warning"], out
+    assert [p["projects"] for p in ok("people_list") if "quirin@example.com" in p["mails"]] == [[]]
+
+
+@test
+def test_person_names_are_capped_on_every_path():
+    b = web(OWNER)
+    long = "n" * 101
+    assert b.api("POST", "invite", {"mail": "long@example.com", "name": long, "role": "member"})[0] == 400
+    assert fails("person_invite", mail="long2@example.com", name=long)
+    assert b.api("POST", "invite", {"mail": "long@example.com", "name": "n" * 100, "role": "member"})[0] == 200
+    assert b.api("POST", "person", {"mail": "long@example.com", "name": long, "role": "member"})[0] == 400
+
+
+@test
 def test_secret_values_never_leave_through_mcp_dashboard_or_export():
     link_all()
     b, seen = web(OWNER), ""

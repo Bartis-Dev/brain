@@ -7,7 +7,7 @@ import { looksSecret } from "./guard";
 import { html, page } from "./html";
 import { authorizeUrl, finish, newUpstream, providers, signedInWith } from "./oidc";
 import * as people from "./people";
-import { addTodo, search, setTodo, workProjects } from "./queries";
+import { addTodo, search, setTodo, type TodoStatus, workProjects } from "./queries";
 
 const DELETED = `SELECT d.e, d.id FROM (
   SELECT 'notes' AS e, id FROM notes WHERE deleted_at IS NOT NULL UNION ALL SELECT 'todos', id FROM todos WHERE deleted_at IS NOT NULL
@@ -345,10 +345,10 @@ async function post(req: Request, env: Env, ctx: ExecutionContext, c: Caller, pa
     const id = Number(todo[1]);
     if (f.status === undefined && f.text === undefined) throw new ToolError("Nothing to change.");
     if (f.status !== undefined && !STATUSES.includes(f.status)) throw new ToolError("The status is open, done or dropped.");
-    const cur = await env.DB.prepare("SELECT project, status FROM todos WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ project: string | null; status: "open" | "done" | "dropped" }>();
+    const cur = await env.DB.prepare("SELECT project FROM todos WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ project: string | null }>();
     // A todo of a project the caller cannot see answers like a missing one; the write right is checked by setTodo.
     if (!cur || !may(c, cur.project)) throw new ToolError("No such todo.");
-    return json({ ok: true, todo: await setTodo(env, c, { id, project: cur.project ?? undefined, status: (f.status as typeof cur.status | undefined) ?? cur.status, text: f.text === undefined ? undefined : bounded(f.text, "the todo") }) });
+    return json({ ok: true, todo: await setTodo(env, c, { id, project: cur.project ?? undefined, status: f.status as TodoStatus | undefined, text: f.text === undefined ? undefined : bounded(f.text, "the todo") }) });
   }
   const file = /^files\/(\d+)\/link$/.exec(path);
   if (file) {

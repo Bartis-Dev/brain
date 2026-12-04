@@ -40,6 +40,11 @@ function mayChange(by: Caller, target: Person | null, role: Role | undefined) {
   if (by.role !== "owner" && (target?.role === "admin" || role === "admin")) throw new ToolError("Only the owner appoints or changes admins.");
 }
 
+const cleanName = (n?: string) => {
+  if (n && n.trim().length > 100) throw new ToolError("The name is at most 100 characters.");
+  return n?.trim();
+};
+
 const fmt = (ps: ProjectAccess[]) => ps.map((p) => `${p.project} (${p.access})`).join(", ") || "none";
 
 export interface Change { summary: string; run: () => Promise<unknown> }
@@ -50,7 +55,7 @@ export async function invite(env: Env, by: Caller, a: { mail: string; name?: str
   if (ownerMails(env).includes(mail)) throw new ToolError("This mail belongs to the owner.");
   if (await env.DB.prepare("SELECT 1 FROM user_mails WHERE mail = ?").bind(mail).first()) throw new ToolError(`${mail} is already in this brain.`);
   await checkProjects(env, projects);
-  const name = a.name?.trim() || mail;
+  const name = cleanName(a.name) || mail;
   return {
     summary: `Invite ${mail} (${name}) as ${role}. Projects: ${role === "admin" ? "all, as admin" : fmt(projects)}.`,
     run: async () => {
@@ -68,21 +73,28 @@ export async function invite(env: Env, by: Caller, a: { mail: string; name?: str
 export async function setPerson(env: Env, by: Caller, a: { mail: string; name?: string; role?: "admin" | "member"; projects?: ProjectAccess[] }): Promise<Change> {
   const t = await person(env, a.mail);
   mayChange(by, t, a.role);
+  const name = cleanName(a.name) || t.name;
   const role = a.role ?? t.role, projects = role === "admin" ? [] : a.projects ?? t.projects;
   await checkProjects(env, projects);
   return {
     summary: `Change ${t.mails[0]} (${t.name}): role ${t.role} -> ${role}; projects ${fmt(t.projects)} -> ${role === "admin" ? "all, as admin" : fmt(projects)}${a.name ? `; name -> ${a.name}` : ""}.`,
     run: async () => {
       await env.DB.batch([
-        env.DB.prepare("UPDATE users SET role = ?, name = ? WHERE id = ?").bind(role, a.name?.trim() || t.name, t.id),
+        env.DB.prepare("UPDATE users SET role = ?, name = ? WHERE id = ?").bind(role, name, t.id),
         env.DB.prepare("DELETE FROM user_projects WHERE user_id = ?").bind(t.id),
         ...projects.map((p) => env.DB.prepare("INSERT INTO user_projects (user_id, project, access) VALUES (?, ?, ?)").bind(t.id, p.project, p.access)),
         audit(env, by, "change person", `${t.mails[0]}: ${role}, ${fmt(projects)}`),
       ]);
       // Otherwise a later re-assignment would silently bring old grants back.
-      const lost = role === "admin" || !env.SECRETS ? [] : (await env.SECRETS.grants(t.id)).filter((g) => !projects.some((p) => p.project === g.project));
-      const rotate = lost.length ? await env.SECRETS!.revoke(t.id, lost.map((g) => g.secret_id), by.userId) : [];
-      return { changed: t.mails[0], rotate_these_secrets: rotate };
+      // The batch is committed, so a failure here is a warning, never "nothing was changed".
+      try {
+        const lost = role === "admin" || !env.SECRETS ? [] : (await env.SECRETS.grants(t.id)).filter((g) => !projects.some((p) => p.project === g.project));
+        const rotate = lost.length ? await env.SECRETS!.revoke(t.id, lost.map((g) => g.secret_id), by.userId) : [];
+        return { changed: t.mails[0], rotate_these_secrets: rotate };
+      } catch (e) {
+        console.error("revoke", e);
+        return { changed: t.mails[0], rotate_these_secrets: [], warning: "The change is saved, but the old secret grants of this person could not be revoked. Run secret_revoke for the projects they lost." };
+      }
     },
   };
 }

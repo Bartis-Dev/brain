@@ -12,13 +12,13 @@ export async function addTodo(env: Env, c: Caller, project: string | undefined, 
 }
 
 /** `project` narrows the UPDATE to that project; the caller has been checked for write access to it. */
-export async function setTodo(env: Env, c: Caller, a: { id: number; project?: string; status: TodoStatus; text?: string }) {
+export async function setTodo(env: Env, c: Caller, a: { id: number; project?: string; status?: TodoStatus; text?: string }) {
   await needProject(env, c, a.project, "write");
   const row = await env.DB.prepare(
-    `UPDATE todos SET status = ?1, text = COALESCE(?2, text), done_at = CASE WHEN ?1 = 'done' THEN COALESCE(done_at, datetime('now')) END,
+    `UPDATE todos SET status = COALESCE(?1, status), text = COALESCE(?2, text), done_at = CASE WHEN COALESCE(?1, status) = 'done' THEN COALESCE(done_at, datetime('now')) END,
             version = version + 1, updated_at = datetime('now'), updated_by = ?5
      WHERE id = ?3 AND (?4 IS NULL OR project = ?4) AND deleted_at IS NULL RETURNING id, status, text, version`,
-  ).bind(a.status, a.text ?? null, a.id, a.project ?? null, c.userId).first();
+  ).bind(a.status ?? null, a.text ?? null, a.id, a.project ?? null, c.userId).first();
   if (!row) throw new ToolError("No such todo.");
   return row;
 }

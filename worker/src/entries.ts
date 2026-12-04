@@ -73,8 +73,9 @@ export async function remove(env: Env, c: Caller, kind: Kind, id: number): Promi
       throw new ToolError("Only entries that nobody else has changed can be deleted.");
     }
   }
-  await env.DB.prepare(`UPDATE ${kind} SET deleted_at = datetime('now'), deleted_by = ?1, updated_by = ?1, version = version + 1 WHERE id = ?2 AND version = ?3`)
+  const r = await env.DB.prepare(`UPDATE ${kind} SET deleted_at = datetime('now'), deleted_by = ?1, updated_by = ?1, version = version + 1 WHERE id = ?2 AND version = ?3`)
     .bind(c.userId, id, row.version).run();
+  if (!r.meta.changes) throw new ToolError("It was changed just now; reload and try again.");
 }
 
 export async function restore(env: Env, c: Caller, kind: Kind, id: number): Promise<void> {

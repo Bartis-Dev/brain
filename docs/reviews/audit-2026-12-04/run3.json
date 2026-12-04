@@ -1,0 +1,65 @@
+{
+ "run": "R3",
+ "mode": "batched",
+ "finders": 2,
+ "dead": [],
+ "cleanUnits": [
+  "B1B3-worker-fixes"
+ ],
+ "findings": [
+  {
+   "title": "Failure reload can overwrite a later successful todo change, view stays wrong",
+   "file": "web/src/ui.tsx",
+   "line": 95,
+   "severity": "minor",
+   "scenario": "On Todos (status open), change B fails (for example a text over 2000 chars, which the TodoRow input does not limit), so useTodoChange calls q.reload(). While that GET is in flight the user checks todo A: the optimistic setData marks A done (or drops it from the list) and POST todos/A goes out. The reload GET, which started before A was written, comes back and useApi's set({path, data}) replaces the list with the state from before A. POST A then succeeds, but nothing refetches q (Todos only reloads the project list, Project reloads nothing). A shows as open again even though the server has it done, until the next navigation.",
+   "evidence": "ui.tsx:95 `if (reload) reload();` and useApi ui.tsx:36 `.then((data) => set({ path, data, error: null }))` overwrite the whole list with no check for optimistic changes made after the GET started. The success path at ui.tsx:92 never reconciles with the server. Introduced by 53d4c76 (R2-04), which swapped the per-todo restore for a full reload. The comment there says 'other changes may be in flight', and those are exactly the changes this reload loses.",
+   "fix": "After the reload, reconcile again once every in-flight change has settled. One way: keep an in-flight counter in the hook and call reload only when it drops to 0, both on failure and on a success that follows a failure. Another: call reload again on success whenever a reload was triggered while this change was pending.",
+   "unit": "B4-web",
+   "id": "R3-01",
+   "status": "confirmed",
+   "verdicts": [
+    {
+     "id": "R3-01",
+     "real": true,
+     "severity": "minor",
+     "reason": "Confirmed in code. When a change fails, useTodoChange calls q.reload() (ui.tsx:95). useApi then starts a GET, and when it returns it replaces the whole list with set({path,data}) (ui.tsx:36). An optimistic setData made while that GET is in flight does not change `tick`, so it does not abort the GET. Its own POST success path (ui.tsx:92) never refetches. Todos.tsx:29 only reloads `list` (the projects), and Project.tsx:21 reloads nothing on success. So if a second todo is toggled within one round trip of the failure reload, and the server serves the GET before that POST's write, the old state comes back and stays until the next navigation. The window is short: it needs a failure first (for example network, or an edited text over 2000 chars, since the TodoRow edit input has no maxLength while the server rejects >2000 at dashboard.ts:330), then a click within about one RTT. Real but narrow.",
+     "userVisible": true
+    }
+   ]
+  },
+  {
+   "title": "A network failure on a todo change now replaces the whole page with an error",
+   "file": "web/src/ui.tsx",
+   "line": 37,
+   "severity": "minor",
+   "scenario": "The connection drops briefly and a todo checkbox POST fails with a network error. Since 53d4c76, useTodoChange calls q.reload(). That GET fails too, and useApi sets data to null with an error. On the Project page, Load then swaps the whole project view (work state, roadmap, notes, files, every tab) for the callout 'Something went wrong. Check the connection and try again.' On Todos, the todo list goes away. Neither page has a retry button, so the content stays gone until the user navigates away and back. Before the fix, only the one todo was rolled back and the page stayed.",
+   "evidence": "ui.tsx:37 `.catch((e) => { if (!ac.signal.aborted) set({ path, data: null, error: errorText(e) }); })` throws away existing data on a failed reload, and Load (ui.tsx:62) shows only the error once q.error is set. The new reload in ui.tsx:95 sends every failed todo change through this path, including Project.tsx:21, which reloads the whole project view.",
+   "fix": "Keep the previous data when a reload of the same path fails, for example `set((s) => s.path === path && s.data ? { ...s, error: null } : { path, data: null, error: errorText(e) })`. The failure toast is already shown. Alternatively, use the per-todo restore when the error is not an ApiError, meaning a network failure.",
+   "unit": "B4-web",
+   "id": "R3-02",
+   "status": "confirmed",
+   "verdicts": [
+    {
+     "id": "R3-02",
+     "real": true,
+     "severity": "minor",
+     "reason": "Confirmed. A failed todo POST always goes through reload (both callers pass q.reload). If the connection is still down, the reload GET fails and useApi's catch sets data:null plus an error (ui.tsx:37). Load (ui.tsx:62) then shows only the callout. On Project.tsx:30 that replaces the whole project view. On Todos.tsx the q list is gone, and onChange also calls list.reload(), so with the network down `list` errors too and Todos.tsx:40 replaces the whole layout. Neither page has a retry control, so the content stays gone until the user navigates away and back. Before the change, only the single todo was rolled back. No other layer keeps the old data.",
+     "userVisible": true
+    }
+   ]
+  }
+ ],
+ "covered": [
+  {
+   "unit": "B4-web",
+   "lens": "AB",
+   "covered": "I read git show 4f25579 and 53d4c76 and all of ui.tsx, api.ts, Todos.tsx, Project.tsx, People.tsx and Dashboard.tsx. I followed the calls into the worker: the projects, todos and project/:slug GETs, projectFilter, POST todos/:id, and drop-person/settleLocked. I walked the first Todos renders for members and managers before and after the project list loads: the R1-10 and R2-03 defaults hold, and the drop-person notice matches the response shape the server sends. The two remaining issues are minor and come from the R2-04 reload."
+  },
+  {
+   "unit": "B1B3-worker-fixes",
+   "lens": "AB",
+   "covered": "I read all of people.ts, entries.ts, backup.ts, queries.ts and dashboard.ts, plus the diffs of 0430dba, ad2e6aa, 6248005 and 53d4c76. I followed the calls into the files.ts upload/copy paths, the secrets Worker's revoke/grants (secrets/src/index.ts), confirm.ts, the tools.ts error wrapper and todo_set, needProject, the purges schema, the scrub cron in index.ts, docs/backup.md and the web People.tsx handling of warning and rotate_these_secrets. All of these fixes hold: the setPerson/settleLocked revoke warnings, the remove meta.changes guard, the todo status COALESCE (SET expressions read the old row), the purge object deletes before and after the batch (closing the copy race in both orderings), the nightly copy re-check, and the date-based scrub markers (including the same-second, concurrent-scrub and old-numeric-marker cases). None of them introduced a new defect, and I found nothing new that survived my own refutation."
+  }
+ ]
+}

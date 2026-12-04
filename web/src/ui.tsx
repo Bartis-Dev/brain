@@ -34,7 +34,8 @@ export function useApi<T>(path: string | null) {
     const timer = setTimeout(() => setSlow(true), 400);
     api.get<T>(path, ac.signal)
       .then((data) => set({ path, data, error: null }))
-      .catch((e) => { if (!ac.signal.aborted) set({ path, data: null, error: errorText(e) }); })
+      // A failed reload of the view already shown keeps it; the caller reports the failure.
+      .catch((e) => { if (!ac.signal.aborted) set((s) => (s.path === path && s.data !== null ? s : { path, data: null, error: errorText(e) })); })
       .finally(() => clearTimeout(timer));
     return () => { ac.abort(); clearTimeout(timer); };
   }, [path, tick]);
@@ -82,18 +83,29 @@ export function StatusTag({ status }: { status: string }) {
 export function useTodoChange<T extends Todo>(list: T[] | undefined, setList: (l: T[]) => void, keep: (t: T) => boolean = () => true, reload?: () => void) {
   const latest = useRef(list);
   latest.current = list;
+  // After a failure the server's state is fetched once all changes in flight have settled. A change that started
+  // within a few seconds of such a reload fetches again when it succeeds, because the reload's answer may predate it.
+  const flight = useRef({ n: 0, failed: false, until: 0 });
+  const settle = (failed: boolean, nearReload: boolean) => {
+    const f = flight.current;
+    f.n -= 1;
+    f.failed ||= failed;
+    if (f.n === 0 && (f.failed || nearReload) && reload) { f.failed = false; f.until = Date.now() + 5000; reload(); }
+  };
   return async (id: number, patch: { status?: Todo["status"]; text?: string }) => {
     const before = latest.current;
     if (!before) return;
     const next = before.map((t) => (t.id === id ? { ...t, ...patch } : t)).filter(keep);
     latest.current = next;
     setList(next);
+    flight.current.n += 1;
+    const nearReload = Date.now() < flight.current.until;
     try {
       await api.post(`todos/${id}`, patch);
+      settle(false, nearReload);
     } catch (e) {
-      // The server's state is the truth: other changes may be in flight and the view may have changed meanwhile.
-      if (reload) reload();
-      else {
+      settle(true, nearReload);
+      if (!reload) {
         const old = before.find((t) => t.id === id)!;
         const cur = latest.current ?? [];
         if (cur.some((t) => t.id === id)) { latest.current = cur.map((t) => (t.id === id ? old : t)); setList(latest.current); }
@@ -123,7 +135,7 @@ export function TodoRow({ todo, meta, writable, onChange }: { todo: Todo; meta?:
       </Checkbox>
       <div className="body">
         {editing ? (
-          <Input autoFocus value={text} aria-label="Todo text" onChange={(e) => setText(e.target.value)} onBlur={() => finish(true)}
+          <Input autoFocus value={text} aria-label="Todo text" maxLength={2000} onChange={(e) => setText(e.target.value)} onBlur={() => finish(true)}
             onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }} />
         ) : (
           <button type="button" className="x-btn x" disabled={!writable} title={writable ? "Click to edit" : undefined}

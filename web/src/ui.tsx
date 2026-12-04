@@ -91,8 +91,12 @@ export function useTodoChange<T extends Todo>(list: T[] | undefined, setList: (l
     try {
       await api.post(`todos/${id}`, patch);
     } catch (e) {
-      latest.current = before;
-      setList(before);
+      // Put back only this todo: other changes may be in flight and the server applied them.
+      const old = before.find((t) => t.id === id)!;
+      const cur = latest.current ?? [];
+      const back = cur.some((t) => t.id === id) ? cur.map((t) => (t.id === id ? old : t)) : [...cur.slice(0, before.indexOf(old)), old, ...cur.slice(before.indexOf(old))];
+      latest.current = back;
+      setList(back);
       toast.error("Could not change the todo", { description: errorText(e) });
     }
   };

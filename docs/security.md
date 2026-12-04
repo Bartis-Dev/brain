@@ -16,7 +16,8 @@
 - Tokens carry no rights. Each request reads the person and their projects from D1.
 - Scope `secrets` exists only for the CLI's own client, whose answer can only go to a program on the same device.
 - Keys are for the owner's scripts, stored as SHA-256, one purpose each: `knowledge`, `rules-read` or `export`.
-- The web UI has no JavaScript. CSP `default-src 'none'`, everything escaped by the template, `__Host-` cookies, Origin check on every form.
+- The dashboard is a React app served by the Worker. Its CSP is `default-src 'none'` with `script-src 'self'` (no inline scripts, no external hosts), writes are JSON only and need the Origin of this site and `Content-Type: application/json`, and the session is a `__Host-` cookie.
+- The sign-in and consent pages are rendered by the server without any script: CSP `default-src 'none'` with a hashed stylesheet, everything escaped by the template, `__Host-` cookies, Origin check on every form.
 - Every read and write has the project in its WHERE clause. Parametrised SQL only.
 - Rate limits on sign-in, registration, tokens, wrong keys, files, people, secrets and the web UI.
 - On the Workers free plan somebody with several addresses can use up the daily KV writes by starting sign-ins; new sign-ins then fail until the next day. Workers Paid removes that limit.

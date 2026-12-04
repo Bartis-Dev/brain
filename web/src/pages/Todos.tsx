@@ -19,7 +19,7 @@ export function Todos() {
   const projects = (list.data?.projects ?? []).filter((p) => p.status !== "archived")
     .sort((a, b) => (b.work_updated_at ?? "").localeCompare(a.work_updated_at ?? "") || a.name.localeCompare(b.name));
   const canNone = me.role !== "member";
-  const project = params.get("project") ?? projects[0]?.slug ?? "";
+  const project = params.get("project") ?? projects[0]?.slug ?? (canNone ? NONE : "");
   useEffect(() => { if (!params.get("project") && project) set("project", project); }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const q = useApi<TodosView>(project ? `todos?status=${status}&project=${encodeURIComponent(project)}` : null);

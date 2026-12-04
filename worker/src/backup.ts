@@ -40,7 +40,8 @@ export async function scrubDumps(env: Env): Promise<number> {
   const now = (clock.results[0] as { at: string }).at;
   const last = purges.at(-1)?.at ?? "";
   // A purge in the same second as the mark may have come after the dump or the run, so it counts as unseen (applying twice is harmless).
-  const seen = (o: { customMetadata?: Record<string, string> }) => o.customMetadata?.scrubbed ?? "";
+  // Older dumps carry a purge rowid instead of a time; "5" would sort after "2026-…", so anything that is not a date counts as unseen.
+  const seen = (o: { customMetadata?: Record<string, string> }) => (o.customMetadata?.scrubbed ?? "").includes("-") ? o.customMetadata!.scrubbed : "";
   const todo = last ? (await env.BACKUP.list({ prefix: "db/", include: ["customMetadata"] })).objects.filter((o) => seen(o) <= last) : [];
   for (const o of todo.slice(0, 2)) {
     const d = await (await env.BACKUP.get(o.key))?.json<Dump>();

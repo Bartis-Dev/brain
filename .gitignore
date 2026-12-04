@@ -10,3 +10,4 @@ __pycache__/
 web/dist/
 web/node_modules/
 *.tsbuildinfo
+worker/.impeccable/

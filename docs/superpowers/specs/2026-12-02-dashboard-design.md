@@ -7,8 +7,8 @@ Date: 2026-12-02. Status: approved by the owner (design, stack, scope, path).
 Replace the script-free web UI at `/ui` with a proper app at `/dashboard`: React + Vercel UI SDK, light and dark mode, the
 combined "Studio + Carbon" design. Everything the old UI can do stays, plus checking off and adding todos and a Ctrl+K search.
 
-Reference look: [mockup](2026-12-02-dashboard-mockup.html) (open in a browser; four screens: light dashboard, light
-project, dark dashboard, dark project). Take tokens, spacing and structure from it. It is a static sketch, not code to copy.
+Reference look: a static mockup with four screens (light dashboard, light project, dark dashboard, dark project) was
+used during the build; it held real project data and is not kept in the repository. The shipped app is the reference now.
 
 ## Decisions
 

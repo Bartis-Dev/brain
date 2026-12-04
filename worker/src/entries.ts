@@ -90,16 +90,17 @@ export async function restore(env: Env, c: Caller, kind: Kind, id: number): Prom
 /** Removes an entry and its history for good. Exports drop it through the purges table. */
 export async function purge(env: Env, kind: Kind, id: number): Promise<void> {
   const file = kind === "files" ? await env.DB.prepare("SELECT r2_key FROM files WHERE id = ?").bind(id).first<{ r2_key: string }>() : null;
+  // Objects first: the row is the only place that knows the key, and deleting twice does no harm if the batch fails.
+  if (file) {
+    await env.FILES.delete(file.r2_key);
+    await env.BACKUP.delete(`files/${file.r2_key}`);
+  }
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM ${kind} WHERE id = ?`).bind(id),
     env.DB.prepare("DELETE FROM history WHERE entity = ? AND entity_key = ?").bind(kind, String(id)),
     env.DB.prepare("INSERT OR REPLACE INTO purges (entity, entity_key) VALUES (?, ?)").bind(kind, String(id)),
   ]);
-  if (file) {
-    await env.DB.prepare("DELETE FROM file_links WHERE file_id = ?").bind(id).run();
-    await env.FILES.delete(file.r2_key);
-    await env.BACKUP.delete(`files/${file.r2_key}`);
-  }
+  if (file) await env.DB.prepare("DELETE FROM file_links WHERE file_id = ?").bind(id).run();
 }
 
 export const TEXT_TABLES: Record<string, string> = { projects: "slug", work_state: "project", rules: "key", hooks: "key", secret_index: "key" };

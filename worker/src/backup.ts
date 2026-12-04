@@ -17,7 +17,7 @@ export async function dump(env: Env): Promise<Dump> {
   return { exported_at, tables, secrets };
 }
 
-type Purge = { n: number; entity: string; entity_key: string; at: string };
+type Purge = { entity: string; entity_key: string; at: string };
 
 function scrub(d: Dump, p: Purge): void {
   const drop = (t: string, f: (r: Record<string, unknown>) => boolean) => { d.tables[t] = (d.tables[t] ?? []).filter((r) => !f(r)); };
@@ -30,16 +30,23 @@ function scrub(d: Dump, p: Purge): void {
 }
 
 /** Takes purged entries out of the stored dumps, a few dumps per run to stay within the limits of the free plan.
- *  A dump remembers the last purge it has seen. Returns how many dumps are left. */
+ *  A dump remembers the time up to which it has seen purges (not a rowid: restore.py renumbers those). Returns how many dumps are left. */
 export async function scrubDumps(env: Env): Promise<number> {
-  const purges = (await env.DB.prepare("SELECT rowid AS n, entity, entity_key, at FROM purges WHERE at > datetime('now', '-32 days') ORDER BY rowid").all<Purge>()).results;
-  const last = purges.at(-1)?.n ?? 0;
-  const todo = last ? (await env.BACKUP.list({ prefix: "db/", include: ["customMetadata"] })).objects.filter((o) => Number(o.customMetadata?.scrubbed ?? 0) < last) : [];
+  const [rows, clock] = await env.DB.batch([
+    env.DB.prepare("SELECT entity, entity_key, at FROM purges WHERE at > datetime('now', '-32 days') ORDER BY at"),
+    env.DB.prepare("SELECT datetime('now') AS at"),
+  ]);
+  const purges = rows.results as Purge[];
+  const now = (clock.results[0] as { at: string }).at;
+  const last = purges.at(-1)?.at ?? "";
+  // A purge in the same second as the mark may have come after the dump or the run, so it counts as unseen (applying twice is harmless).
+  const seen = (o: { customMetadata?: Record<string, string> }) => o.customMetadata?.scrubbed ?? "";
+  const todo = last ? (await env.BACKUP.list({ prefix: "db/", include: ["customMetadata"] })).objects.filter((o) => seen(o) <= last) : [];
   for (const o of todo.slice(0, 2)) {
     const d = await (await env.BACKUP.get(o.key))?.json<Dump>();
     if (!d) continue;
-    for (const p of purges.filter((p) => p.n > Number(o.customMetadata?.scrubbed ?? 0) && p.at >= d.exported_at)) scrub(d, p);
-    await env.BACKUP.put(o.key, JSON.stringify(d), { customMetadata: { scrubbed: String(last) } });
+    for (const p of purges.filter((p) => p.at >= seen(o) && p.at >= d.exported_at)) scrub(d, p);
+    await env.BACKUP.put(o.key, JSON.stringify(d), { customMetadata: { scrubbed: now } });
   }
   const left = Math.max(0, todo.length - 2);
   await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('scrub_pending', ?)").bind(String(left)).run();
@@ -55,9 +62,8 @@ export async function nightly(env: Env): Promise<void> {
   };
   // First the backup: nothing below may use up the limits before it.
   await step("dump", async () => {
-    const seen = await env.DB.prepare("SELECT MAX(rowid) AS n FROM purges").first<{ n: number | null }>();
     const d = await dump(env);
-    await env.BACKUP.put(`db/${d.exported_at.slice(0, 10)}.json`, JSON.stringify(d), { customMetadata: { scrubbed: String(seen?.n ?? 0) } });
+    await env.BACKUP.put(`db/${d.exported_at.slice(0, 10)}.json`, JSON.stringify(d), { customMetadata: { scrubbed: d.exported_at } });
     if (env.SECRETS && !d.secrets) failed.push("secrets dump");
   });
   await step("old dumps", async () => {
@@ -86,6 +92,8 @@ export async function nightly(env: Env): Promise<void> {
       const o = await env.FILES.get(r.r2_key);
       if (!o) { failed.push(`file ${r.id} is missing`); continue; }
       await env.BACKUP.put(`files/${r.r2_key}`, o.body);
+      // A purge between the read and the put has already deleted the copy; drop the one just written.
+      if (!await env.DB.prepare("SELECT 1 FROM files WHERE id = ?").bind(r.id).first()) { await env.BACKUP.delete(`files/${r.r2_key}`); continue; }
       await env.DB.prepare("UPDATE files SET backed_up = 1 WHERE id = ?").bind(r.id).run();
     }
   });

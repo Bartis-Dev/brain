@@ -1398,6 +1398,37 @@ def test_every_file_is_backed_up():
 
 
 @test
+def test_purged_file_objects_go_before_the_database_row():
+    f = ok("file_upload_link", name="gone.txt")
+    assert full("PUT", f["upload"], None, b"secret-bytes")[0] == 201
+    assert nightly()["failed"] == []
+    k = d1(f"SELECT r2_key FROM files WHERE id={f['id']}")[0]["r2_key"]
+    assert stored("files/" + k)
+    # A failing batch stands in for a failing R2 call after it: the objects must not depend on the row surviving.
+    d1("CREATE TRIGGER block_file_purge BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    try:
+        assert web(OWNER).api("POST", "purge", {"kind": "files", "id": f["id"], "sure": "PURGE"})[0] != 200
+    finally:
+        d1("DROP TRIGGER block_file_purge")
+    assert not stored("files/" + k)
+    assert web(OWNER).api("POST", "purge", {"kind": "files", "id": f["id"], "sure": "PURGE"})[0] == 200
+
+
+@test
+def test_dump_scrub_marker_survives_a_restore():
+    ok("note_save", key="rs", title="T", body="restore-leak")
+    i = note_id("rs")
+    d1("; ".join(f"INSERT INTO purges (entity, entity_key) VALUES ('notes', 'filler{n}')" for n in range(5)))
+    assert nightly()["failed"] == []
+    assert "restore-leak" in backup_dump()
+    d1("DELETE FROM purges")  # restore.py re-inserts purges without rowids, so the numbering starts again
+    time.sleep(2)
+    assert web(OWNER).api("POST", "purge", {"kind": "notes", "id": i, "sure": "PURGE"})[0] == 200
+    time.sleep(2)
+    assert "restore-leak" not in backup_dump()
+
+
+@test
 def test_saving_a_person_keeps_archived_projects():
     call("project_save", slug="parch", name="parch")
     member("xenia", parch="write", pon="read")

@@ -957,16 +957,15 @@ def test_dashboard_overview_projects_and_search():
     t = ok("todo_add", project="pa", text="needle-in-pa")
     ok("todo_set", id=t["id"], project="pa", status="open")
     o = web(OWNER).api("GET", "overview")[2]
-    assert set(o) == {"projects", "counts", "todos", "activity", "backup"}, set(o)
+    assert set(o) == {"projects", "counts", "activity", "backup"}, set(o)  # todos live per project, never as one mixed list
     assert {"active", "paused", "done", "open_todos", "notes", "roadmap_doing", "roadmap_done"} == set(o["counts"]) and o["counts"]["open_todos"] >= 2
     pov = [p for p in o["projects"] if p["slug"] == "pov"][0]
     assert pov["doing"] == "the-doing" and pov["next_step"] == "the-next" and pov["open_todos"] == 0 and {"name", "status", "purpose", "work_updated_at"} <= set(pov)
-    assert len(o["todos"]) <= 8 and o["todos"][0]["id"] == max(x["id"] for x in o["todos"]) and {"id", "text", "project", "project_name", "created_at", "version"} <= set(o["todos"][0])
     assert o["activity"] and len(o["activity"]) <= 10 and {"at", "who", "entity", "key", "project"} <= set(o["activity"][0])
     dora = web("dora@example.com")
     d = dora.api("GET", "overview")[2]
     assert {p["slug"] for p in d["projects"]} <= {"pa", "pr"} and d["backup"] is None
-    assert all(x["project"] in ("pa", "pr") for x in d["todos"]) and all(a["project"] in ("pa", "pr") for a in d["activity"]), d
+    assert all(a["project"] in ("pa", "pr") for a in d["activity"]), d
     assert not {"rules", "hooks", "secret_index"} & {a["entity"] for a in d["activity"]}
     assert set(o["backup"]) >= {"ran", "at", "failed", "canary", "late", "scrub_pending"}, o["backup"]
     # a deleted entry's history stays the owner's
@@ -982,7 +981,7 @@ def test_dashboard_overview_projects_and_search():
         r = web(OWNER).api("POST", p, f)
         assert r[0] == 400, (p, r)
     lst = dora.api("GET", "projects")[2]["projects"]
-    assert {p["slug"] for p in lst} == {"pa", "pr"} and {"open_todos", "notes", "files", "roadmap_total", "roadmap_done"} <= set(lst[0])
+    assert {p["slug"] for p in lst} == {"pa", "pr"} and {"open_todos", "notes", "files", "roadmap_total", "roadmap_done", "work_updated_at"} <= set(lst[0])
     # search is the MCP search, limited to what the caller may see
     found = lambda b, q: sorted((r["kind"], r["project"]) for r in b.api("GET", "search?q=" + q)[2]["results"])
     assert found(web(OWNER), "needle-in") == [("todo", "pa"), ("todo", "px")] and found(dora, "needle-in") == [("todo", "pa")]

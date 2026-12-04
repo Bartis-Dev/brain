@@ -173,8 +173,6 @@ async function get(env: Env, c: Caller, path: string, url: URL): Promise<unknown
               (SELECT COUNT(*) FROM notes WHERE archived = 0 AND deleted_at IS NULL AND ${vis("project")}) AS notes,
               (SELECT COUNT(*) FROM roadmap_items WHERE status = 'doing' AND deleted_at IS NULL AND ${vis("project")}) AS roadmap_doing,
               (SELECT COUNT(*) FROM roadmap_items WHERE status = 'done' AND deleted_at IS NULL AND ${vis("project")}) AS roadmap_done`, mine);
-    const todos = (await all(`SELECT t.id, t.text, t.project, p.name AS project_name, t.created_at, t.version FROM todos t LEFT JOIN projects p ON p.slug = t.project
-      WHERE t.status = 'open' AND t.deleted_at IS NULL AND ${vis("t.project")} ORDER BY t.id DESC LIMIT 8`, mine)).map((t) => ({ ...t, writable: mayWrite(c, t.project) }));
     // Rules, hooks, secret names and deleted entries are the owner's.
     const activity = (await all(`SELECT h.at, h.changed_by, u.name, h.entity, h.entity_key, h.project FROM history h LEFT JOIN users u ON u.id = h.changed_by
       WHERE ${vis("h.project")} AND (?2 OR (h.entity NOT IN ('rules', 'hooks', 'secret_index') AND NOT EXISTS (${DELETED} WHERE d.e = h.entity AND CAST(d.id AS TEXT) = h.entity_key)))
@@ -185,14 +183,14 @@ async function get(env: Env, c: Caller, path: string, url: URL): Promise<unknown
     return {
       projects: projects.map((p) => ({ ...p, remotes: String(p.remotes).split("\n").filter(Boolean) })),
       counts: { active: projects.filter((p) => p.status === "active").length, paused: projects.filter((p) => p.status === "paused").length, done: projects.filter((p) => p.status === "done").length, ...n },
-      todos, activity,
+      activity,
       backup: nightly && { ran: !!last, at: last?.at ?? null, failed: last?.failed ?? [], canary: last?.canary ?? "", late: !!last && Date.parse(last.at) < Date.now() - 36 * 3600_000, scrub_pending: Number(nightly.scrub) || 0 },
     };
   }
 
   if (path === "projects") {
     return { projects: await all(
-      `SELECT p.slug, p.name, p.status, p.purpose, w.doing,
+      `SELECT p.slug, p.name, p.status, p.purpose, w.doing, w.updated_at AS work_updated_at,
               (SELECT COUNT(*) FROM todos t WHERE t.project = p.slug AND t.status = 'open' AND t.deleted_at IS NULL) AS open_todos,
               (SELECT COUNT(*) FROM notes n WHERE n.project = p.slug AND n.archived = 0 AND n.deleted_at IS NULL) AS notes,
               (SELECT COUNT(*) FROM files f WHERE f.project = p.slug AND f.archived = 0 AND f.size IS NOT NULL AND f.deleted_at IS NULL) AS files,

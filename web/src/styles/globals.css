@@ -284,6 +284,21 @@ a.lrow:hover { background: var(--bg); }
 .addform { display: flex; gap: 8px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .addform [data-slot="input"] { flex: 1; min-width: 200px; }
 .filters { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+/* Todos: one project at a time, project list left, its todos right; the list becomes a select on phones */
+.todo-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
+.todo-projects { padding: 6px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 16px; }
+.tp { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink2); font: inherit; text-align: left; cursor: pointer; }
+.tp .sq { margin-top: 0; background: var(--line); }
+.tp .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp .c { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.tp:hover { background: var(--sunk); color: var(--ink); }
+.tp:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.tp[aria-current="true"] { background: var(--acc-soft); color: var(--ink); font-weight: 500; }
+.tp[aria-current="true"] .c { color: var(--acc-ink); }
+.todo-pick { display: none; }
+.todo-title { font-size: 16px; font-weight: 600; margin: 0; margin-right: auto; }
+/* AddTodoForm drops its frame when it has a fixed project (project page); here it sits at the top of a card. */
+.todo-main .addform { padding: 14px 20px !important; border-bottom: 1px solid var(--line) !important; }
 .group-h { font: 500 11px "JetBrains Mono Variable", monospace; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 24px 0 8px; }
 .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
 .pcard { padding: 16px 18px; display: block; transition: border-color 0.15s, box-shadow 0.15s; }
@@ -316,6 +331,10 @@ a.lrow:hover { background: var(--bg); }
 
 /* Mobile */
 @media (max-width: 900px) {
+  .todo-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .todo-projects { display: none; }
+  .todo-pick { display: block; }
+  .todo-title { display: none; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .side:not(.side-drawer) { display: none; }
   .menu-btn { display: inline-flex; }

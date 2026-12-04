@@ -26,11 +26,10 @@ export interface WorkProject { slug: string; name: string; status: string; purpo
 export interface Overview {
   projects: WorkProject[];
   counts: { active: number; paused: number; done: number; open_todos: number; notes: number; roadmap_doing: number; roadmap_done: number };
-  todos: Todo[];
   activity: { at: string; who: string; entity: string; key: string; project: string | null }[];
   backup: { ran: boolean; at: string | null; failed: string[]; canary: string; late: boolean; scrub_pending: number } | null;
 }
-export interface ProjectRow { slug: string; name: string; status: string; purpose: string; doing: string | null; open_todos: number; notes: number; files: number; roadmap_total: number; roadmap_done: number }
+export interface ProjectRow { slug: string; name: string; status: string; purpose: string; doing: string | null; work_updated_at: string | null; open_todos: number; notes: number; files: number; roadmap_total: number; roadmap_done: number }
 export interface RoadmapItem { id: number; phase: string; outcome: string; status: "open" | "doing" | "done" | "dropped"; position: number }
 export interface ProjectView {
   project: { slug: string; name: string; status: string; purpose: string; stack: string; remotes: string[] } | null;

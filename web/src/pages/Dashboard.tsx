@@ -3,7 +3,7 @@ import { ArrowRight, CornerDownRight, Plug } from "lucide-react";
 import { Link } from "react-router";
 import type { Overview } from "../api";
 import { ago, agoFull, greeting, parseTime, projectColor } from "../lib";
-import { Callout, Empty, Load, PageTop, Skeleton, Tag, TodoRow, useApi, useShell, useTodoChange } from "../ui";
+import { Callout, Empty, Load, PageTop, Skeleton, Tag, useApi, useShell } from "../ui";
 
 const WHAT: Record<string, string> = {
   notes: "changed a note", todos: "changed a todo", roadmap_items: "changed a roadmap item", files: "changed a file", projects: "changed the project",
@@ -26,14 +26,13 @@ export function Dashboard() {
       <div className="content">
         <div className="eyebrow">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div>
         <h1>{greeting()}, {me.name}</h1>
-        <Load q={q} skeleton={<div style={{ marginTop: 28 }}><Skeleton rows={5} /></div>}>{(o) => <Body o={o} setTodos={(todos) => q.setData((d) => d && { ...d, todos })} />}</Load>
+        <Load q={q} skeleton={<div style={{ marginTop: 28 }}><Skeleton rows={5} /></div>}>{(o) => <Body o={o} />}</Load>
       </div>
     </>
   );
 }
 
-function Body({ o, setTodos }: { o: Overview; setTodos: (t: Overview["todos"]) => void }) {
-  const change = useTodoChange(o.todos, setTodos, (t) => t.status === "open");
+function Body({ o }: { o: Overview }) {
   const wip = o.projects.filter((p) => p.status === "active" && p.doing).sort((a, b) => (b.work_updated_at ?? "").localeCompare(a.work_updated_at ?? "")).slice(0, 8);
   const moved = o.projects.filter((p) => p.work_updated_at && Date.now() - parseTime(p.work_updated_at).getTime() < 86400_000).length;
   const withTodos = o.projects.filter((p) => p.open_todos > 0).length;
@@ -73,11 +72,6 @@ function Body({ o, setTodos }: { o: Overview; setTodos: (t: Overview["todos"]) =
           ))}
         </div>
         <div className="col">
-          <div className="card">
-            <div className="ch"><h2>Next up</h2><Link to="/todos">All todos <ArrowRight size={14} /></Link></div>
-            {o.todos.length === 0 && <Empty title="No open todos">Nothing waiting.</Empty>}
-            {o.todos.map((t) => <TodoRow key={t.id} todo={t} writable={!!t.writable} onChange={change} meta={`${t.project_name ?? "No project"} · ${ago(t.created_at)}`} />)}
-          </div>
           <div className="card">
             <div className="ch"><h2>Activity</h2></div>
             {o.activity.length === 0 && <Empty title="No activity yet" />}

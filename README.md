@@ -15,7 +15,7 @@ One place, on your own Cloudflare account, for everything you and Claude need to
 ## What you get
 
 - **Every project at a glance.** Purpose, repositories, what is being worked on, the next step, todos per project, a roadmap in phases, notes and files. A dashboard in light and dark shows it all; Claude keeps it current.
-- **Claude everywhere.** brain is a remote MCP server. Add it once as a connector in claude.ai (web, desktop, mobile) and with `claude mcp add` in Claude Code; every session can read and write the same projects. With Claude Code's Remote Control you can drive a session on your own machine from the browser or the phone, and it finds the same context there.
+- **Claude everywhere.** brain is a remote MCP server. Add it once as a connector in claude.ai (web, desktop, mobile) and with `claude mcp add` in Claude Code; every session can read and write the same projects. With Claude Code's Remote Control you can drive a session on your own machine from the browser or the phone, and it finds the same context there; [claude-manager](https://github.com/Bartis-Dev/claude-manager) keeps that Remote Control server running on Windows, Linux or macOS.
 - **Easy to share.** Invite people by mail and give them single projects, read or write. They sign in through your sign-in provider, for example with a passkey in Tessera ID.
 - **Little to maintain.** One Worker, D1, R2 and KV on Cloudflare. No server, no container, no database to patch or back up by hand.
 

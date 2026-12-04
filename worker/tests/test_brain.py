@@ -948,6 +948,13 @@ def test_dashboard_todos_follow_the_rights_of_the_project():
 
 
 @test
+def test_mcp_refuses_the_get_stream():
+    st, hd, _ = full("GET", "/mcp", KEY, headers={"Accept": "text/event-stream"})
+    assert st == 405 and hd["Allow"] == "POST", st
+    assert rpc("tools/list", key=KEY)[0] == 200, "POST keeps working"
+
+
+@test
 def test_dashboard_overview_projects_and_search():
     m = member("dora", pa="write", pr="read")
     call("project_save", slug="px", name="px")
